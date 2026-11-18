@@ -2,8 +2,8 @@
 serialization = "1.11.0"
 kotlin = "2.4.21"
 coroutines = "1.11.0"
-serde = "0.1.11"
-serdeJson = "0.1.1"
+serde = "0.1.12"
+serdeJson = "0.2.0"
 datetime = "0.8.0"
 collectionsImmutable = "0.5.2"
 androidKmp = "9.4.1"
@@ -39,8 +39,8 @@ androidx-test-runner = { module = "androidx.test:runner", version.ref = "android
 
 [bundles]
 url-commonMain = [
-  "kotlinx-coroutines-core",
   "serde",
-  "kotlinx-datetime",
-  "collections-immutable",
+]
+url-commonTest = [
+  "serde-json",
 ]
