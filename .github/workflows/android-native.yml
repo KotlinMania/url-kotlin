@@ -11,7 +11,6 @@ on:
         type: string
         required: false
         default: "build-and-test"
-  workflow_dispatch:
     inputs:
       platform:
         description: "Android Native 64-bit slice"
