@@ -447,7 +447,6 @@ internal object Idna {
         val output = ArrayList<Int>()
 
         val delim = input.lastIndexOf('-')
-        val basicEnd = if (delim >= 0) delim else 0
         if (delim >= 0) {
             for (j in 0 until delim) {
                 val c = input[j]
