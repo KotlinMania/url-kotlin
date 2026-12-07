@@ -299,81 +299,91 @@ internal object Idna {
             return base + (mark - 0x11A7)
         }
         return when (mark) {
-            0x0300 -> when (base) {
-                'a'.code -> 0x00E0
-                'e'.code -> 0x00E8
-                'i'.code -> 0x00EC
-                'o'.code -> 0x00F2
-                'u'.code -> 0x00F9
-                else -> -1
-            }
-            0x0301 -> when (base) {
-                'a'.code -> 0x00E1
-                'c'.code -> 0x0107
-                'e'.code -> 0x00E9
-                'i'.code -> 0x00ED
-                'n'.code -> 0x0144
-                'o'.code -> 0x00F3
-                's'.code -> 0x015B
-                'u'.code -> 0x00FA
-                'y'.code -> 0x00FD
-                'z'.code -> 0x017A
-                else -> -1
-            }
-            0x0302 -> when (base) {
-                'a'.code -> 0x00E2
-                'e'.code -> 0x00EA
-                'i'.code -> 0x00EE
-                'o'.code -> 0x00F4
-                'u'.code -> 0x00FB
-                else -> -1
-            }
-            0x0303 -> when (base) {
-                'a'.code -> 0x00E3
-                'n'.code -> 0x00F1
-                'o'.code -> 0x00F5
-                else -> -1
-            }
-            0x0306 -> when (base) {
-                'a'.code -> 0x0103
-                'g'.code -> 0x011F
-                0x0438 -> 0x0439
-                else -> -1
-            }
-            0x0308 -> when (base) {
-                'a'.code -> 0x00E4
-                'e'.code -> 0x00EB
-                'i'.code -> 0x00EF
-                'o'.code -> 0x00F6
-                'u'.code -> 0x00FC
-                'y'.code -> 0x00FF
-                0x0435 -> 0x0451
-                else -> -1
-            }
-            0x030A -> when (base) {
-                'a'.code -> 0x00E5
-                'u'.code -> 0x016F
-                else -> -1
-            }
-            0x030C -> when (base) {
-                'c'.code -> 0x010D
-                'e'.code -> 0x011B
-                'r'.code -> 0x0159
-                's'.code -> 0x0161
-                'z'.code -> 0x017E
-                else -> -1
-            }
-            0x0326 -> when (base) {
-                's'.code -> 0x0219
-                't'.code -> 0x021B
-                else -> -1
-            }
-            0x0327 -> when (base) {
-                'c'.code -> 0x00E7
-                's'.code -> 0x015F
-                't'.code -> 0x0163
-                else -> -1
-            }
+            0x0300 ->
+                when (base) {
+                    'a'.code -> 0x00E0
+                    'e'.code -> 0x00E8
+                    'i'.code -> 0x00EC
+                    'o'.code -> 0x00F2
+                    'u'.code -> 0x00F9
+                    else -> -1
+                }
+            0x0301 ->
+                when (base) {
+                    'a'.code -> 0x00E1
+                    'c'.code -> 0x0107
+                    'e'.code -> 0x00E9
+                    'i'.code -> 0x00ED
+                    'n'.code -> 0x0144
+                    'o'.code -> 0x00F3
+                    's'.code -> 0x015B
+                    'u'.code -> 0x00FA
+                    'y'.code -> 0x00FD
+                    'z'.code -> 0x017A
+                    else -> -1
+                }
+            0x0302 ->
+                when (base) {
+                    'a'.code -> 0x00E2
+                    'e'.code -> 0x00EA
+                    'i'.code -> 0x00EE
+                    'o'.code -> 0x00F4
+                    'u'.code -> 0x00FB
+                    else -> -1
+                }
+            0x0303 ->
+                when (base) {
+                    'a'.code -> 0x00E3
+                    'n'.code -> 0x00F1
+                    'o'.code -> 0x00F5
+                    else -> -1
+                }
+            0x0306 ->
+                when (base) {
+                    'a'.code -> 0x0103
+                    'g'.code -> 0x011F
+                    0x0438 -> 0x0439
+                    else -> -1
+                }
+            0x0308 ->
+                when (base) {
+                    'a'.code -> 0x00E4
+                    'e'.code -> 0x00EB
+                    'i'.code -> 0x00EF
+                    'o'.code -> 0x00F6
+                    'u'.code -> 0x00FC
+                    'y'.code -> 0x00FF
+                    0x0435 -> 0x0451
+                    else -> -1
+                }
+            0x030A ->
+                when (base) {
+                    'a'.code -> 0x00E5
+                    'u'.code -> 0x016F
+                    else -> -1
+                }
+            0x030C ->
+                when (base) {
+                    'c'.code -> 0x010D
+                    'e'.code -> 0x011B
+                    'r'.code -> 0x0159
+                    's'.code -> 0x0161
+                    'z'.code -> 0x017E
+                    else -> -1
+                }
+            0x0326 ->
+                when (base) {
+                    's'.code -> 0x0219
+                    't'.code -> 0x021B
+                    else -> -1
+                }
+            0x0327 ->
+                when (base) {
+                    'c'.code -> 0x00E7
+                    's'.code -> 0x015F
+                    't'.code -> 0x0163
+                    else -> -1
+                }
             else -> -1
         }
     }
