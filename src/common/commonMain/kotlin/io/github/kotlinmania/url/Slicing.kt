@@ -2,11 +2,6 @@
 package io.github.kotlinmania.url
 
 /**
- * Associated slice output type for indexing.
- */
-public typealias Output = String
-
-/**
  * Indicates a position within a URL based on its components.
  *
  * A range of positions can be used for slicing URL:
@@ -33,7 +28,15 @@ public enum class Position {
     AfterQuery,
     BeforeFragment,
     AfterFragment,
+    ;
+
+    public operator fun rangeTo(other: Position): PositionRange = PositionRange(this, other)
 }
+
+public data class PositionRange(
+    public val start: Position,
+    public val endInclusive: Position,
+)
 
 internal fun countDigits(n: Int): Int =
     when (n) {
@@ -146,5 +149,5 @@ public fun Url.index(position: Position): Int =
 public operator fun Url.get(start: Position, end: Position): String =
     serialization.substring(index(start), index(end))
 
-public operator fun Url.get(range: ClosedRange<Position>): String =
+public operator fun Url.get(range: PositionRange): String =
     serialization.substring(index(range.start), index(range.endInclusive))

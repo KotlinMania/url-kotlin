@@ -1,12 +1,6 @@
 // port-lint: source quirks.rs
-@file:OptIn(kotlin.experimental.ExperimentalObjCRefinement::class)
-
 package io.github.kotlinmania.url
 
-import kotlin.experimental.ExperimentalObjCRefinement
-import kotlin.native.HiddenFromObjC
-
-@HiddenFromObjC
 public data class InternalComponents(
     public val schemeEnd: Int,
     public val usernameEnd: Int,
@@ -39,9 +33,9 @@ internal object Quirks {
             .defaultPort(scheme)
 }
 
-internal fun setHref(url: Url, input: String): Result<Unit> {
+internal fun setHref(url: Url, input: String): ParseResult<Unit> {
     val parsed = Url.parse(input)
-    if (parsed.isFailure) return Result.failure(parsed.exceptionOrNull() ?: ParseError.ParseFailed)
+    if (parsed.isFailure) return ParseResult.failure(parsed.exceptionOrNull() ?: ParseError.ParseFailed)
     val parsedUrl = parsed.getOrThrow()
     url.serialization = parsedUrl.serialization
     url.schemeEnd = parsedUrl.schemeEnd
@@ -53,27 +47,15 @@ internal fun setHref(url: Url, input: String): Result<Unit> {
     url.pathStart = parsedUrl.pathStart
     url.queryStart = parsedUrl.queryStart
     url.fragmentStart = parsedUrl.fragmentStart
-    return Result.success(Unit)
+    return ParseResult.success(Unit)
 }
 
-fun domainToAscii(domain: String): String {
-    val parsed = Host.parse(domain)
-    if (parsed.isFailure) return ""
-    val host = parsed.getOrThrow()
-    return when (host) {
-        is Host.Domain<*> -> host.domain as String
-        else -> ""
-    }
-}
+fun domainToAscii(domain: String): String =
+    Idna.domainToAscii(domain).orEmpty()
 
 fun domainToUnicode(domain: String): String {
-    val parsed = Host.parse(domain)
-    if (parsed.isFailure) return ""
-    val host = parsed.getOrThrow()
-    return when (host) {
-        is Host.Domain<*> -> host.domain as String
-        else -> ""
-    }
+    val ascii = Idna.domainToAscii(domain) ?: return ""
+    return Idna.domainToUnicode(ascii)
 }
 
 fun href(url: Url): String = url.asStr()
@@ -101,39 +83,59 @@ fun setPassword(url: Url, newPassword: String) {
 
 fun host(url: Url): String = url.hostStr().orEmpty()
 
-fun setHost(url: Url, newHost: String): Result<Unit> {
-    if (url.cannotBeABase()) return Result.failure(ParseError.CannotSetHost)
+fun setHost(url: Url, newHost: String): ParseResult<Unit> {
+    if (url.cannotBeABase()) return ParseResult.failure(ParseError.CannotSetHost)
     if (newHost.isEmpty()) {
-        if (url.isSpecial() && url.scheme() != "file") return Result.failure(ParseError.EmptyHost)
+        if (url.isSpecial() && url.scheme() != "file") return ParseResult.failure(ParseError.EmptyHost)
         return url.setHost(newHost)
     }
-    val hostOnly =
-        if (!newHost.startsWith("[") || !newHost.endsWith("]")) {
-            val colonIdx = newHost.indexOf(':')
-            when {
-                colonIdx == 0 -> return Result.failure(ParseError.InvalidDomainCharacter)
-                colonIdx > 0 -> newHost.substring(0, colonIdx)
-                else -> newHost
-            }
-        } else {
-            newHost
-        }
 
-    val parsedHost = Host.parse(hostOnly)
-    if (parsedHost.isFailure) return Result.failure(ParseError.InvalidDomainCharacter)
-
-    val optPort: Int? =
-        if (!newHost.startsWith("[") || !newHost.endsWith("]")) {
-            val colonIdx = newHost.indexOf(':')
-            if (colonIdx > 0) {
-                val portStr = newHost.substring(colonIdx + 1)
-                if (portStr.isEmpty()) null else portStr.toIntOrNull()
-            } else {
-                null
+    val hostOnly: String
+    val portStr: String?
+    if (newHost.startsWith("[")) {
+        val closeIdx = newHost.indexOf(']')
+        if (closeIdx < 0) return ParseResult.failure(ParseError.InvalidIpv6Address)
+        hostOnly = newHost.substring(0, closeIdx + 1)
+        val rest = newHost.substring(closeIdx + 1)
+        when {
+            rest.isEmpty() -> {
+                portStr = null
             }
-        } else {
-            null
+            rest.startsWith(":") -> {
+                portStr = rest.substring(1)
+            }
+            else -> {
+                return ParseResult.failure(ParseError.InvalidIpv6Address)
+            }
         }
+    } else {
+        val colonIdx = newHost.indexOf(':')
+        when {
+            colonIdx == 0 -> return ParseResult.failure(ParseError.InvalidDomainCharacter)
+            colonIdx > 0 -> {
+                hostOnly = newHost.substring(0, colonIdx)
+                portStr = newHost.substring(colonIdx + 1)
+            }
+            else -> {
+                hostOnly = newHost
+                portStr = null
+            }
+        }
+    }
+
+    val parsedHost = if (url.isSpecial()) Host.parse(hostOnly) else Host.parseOpaque(hostOnly)
+    if (parsedHost.isFailure) return ParseResult.failure(parsedHost.exceptionOrNull() ?: ParseError.InvalidDomainCharacter)
+
+    var hasExplicitPort = false
+    var optPort: Int? = null
+    if (portStr != null && portStr.isNotEmpty()) {
+        if (portStr.any { it !in '0'..'9' }) return ParseResult.failure(ParseError.InvalidPort)
+        val parsedPort = portStr.toLongOrNull() ?: return ParseResult.failure(ParseError.InvalidPort)
+        if (parsedPort !in 0L..65535L) return ParseResult.failure(ParseError.InvalidPort)
+        hasExplicitPort = true
+        val p = parsedPort.toInt()
+        optPort = if (p == defaultPort(url.scheme())) null else p
+    }
 
     val hostValue = parsedHost.getOrThrow()
     val domainStr =
@@ -143,24 +145,29 @@ fun setHost(url: Url, newHost: String): Result<Unit> {
         }
     if (domainStr == "") {
         val hasCreds = url.username().isNotEmpty() || (url.password()?.isNotEmpty() == true)
-        if (hasCreds || optPort != null || url.port != null) return Result.failure(ParseError.EmptyHost)
+        if (hasCreds || optPort != null || url.port != null) return ParseResult.failure(ParseError.EmptyHost)
     }
 
-    url.setHostInternal(hostValue, optPort)
-    return Result.success(Unit)
+    if (hasExplicitPort) {
+        url.setHostInternal(hostValue, null)
+        url.setPortInternal(optPort)
+    } else {
+        url.setHostInternal(hostValue, null)
+    }
+    return ParseResult.success(Unit)
 }
 
 fun hostname(url: Url): String = url.hostStr().orEmpty()
 
-fun setHostname(url: Url, newHostname: String): Result<Unit> {
-    if (url.cannotBeABase()) return Result.failure(ParseError.CannotSetHost)
+fun setHostname(url: Url, newHostname: String): ParseResult<Unit> {
+    if (url.cannotBeABase()) return ParseResult.failure(ParseError.CannotSetHost)
 
     if (newHostname.isEmpty() && url.isSpecial() && url.scheme() != "file") {
-        return Result.failure(ParseError.EmptyHost)
+        return ParseResult.failure(ParseError.EmptyHost)
     }
 
-    val parsedHost = Host.parse(newHostname)
-    if (parsedHost.isFailure) return Result.failure(ParseError.InvalidDomainCharacter)
+    val parsedHost = if (url.isSpecial()) Host.parse(newHostname) else Host.parseOpaque(newHostname)
+    if (parsedHost.isFailure) return ParseResult.failure(parsedHost.exceptionOrNull() ?: ParseError.InvalidDomainCharacter)
 
     val host = parsedHost.getOrThrow()
     val domainStr =
@@ -171,29 +178,36 @@ fun setHostname(url: Url, newHostname: String): Result<Unit> {
     if (domainStr == "") {
         val schemeType = url.scheme()
         if (schemeType in specialSchemes && schemeType != "file") {
-            return Result.failure(ParseError.EmptyHost)
+            return ParseResult.failure(ParseError.EmptyHost)
         }
         if (url.port != null || url.username().isNotEmpty() || (url.password()?.isNotEmpty() == true)) {
-            return Result.failure(ParseError.EmptyHost)
+            return ParseResult.failure(ParseError.EmptyHost)
         }
     }
 
     url.setHostInternal(host, null)
-    return Result.success(Unit)
+    return ParseResult.success(Unit)
 }
 
 fun port(url: Url): String = url.slice(Position.BeforePort, Position.AfterPort)
 
-fun setPort(url: Url, newPort: String): Result<Unit> {
+fun setPort(url: Url, newPort: String): ParseResult<Unit> {
     if (!url.hasHost() || url.host() == Host.Domain("") || url.scheme() == "file") {
-        return Result.failure(ParseError.InvalidPort)
+        return ParseResult.failure(ParseError.InvalidPort)
     }
-    val portNum = if (newPort.isEmpty()) null else newPort.toIntOrNull()
-    if (portNum == null && newPort.isNotEmpty()) return Result.failure(ParseError.InvalidPort)
+    val portNum =
+        if (newPort.isEmpty()) {
+            null
+        } else {
+            if (newPort.any { it !in '0'..'9' }) return ParseResult.failure(ParseError.InvalidPort)
+            val parsed = newPort.toLongOrNull() ?: return ParseResult.failure(ParseError.InvalidPort)
+            if (parsed !in 0L..65535L) return ParseResult.failure(ParseError.InvalidPort)
+            parsed.toInt()
+        }
 
     val effectivePort = if (portNum != null && portNum == defaultPort(url.scheme())) null else portNum
     url.setPortInternal(effectivePort)
-    return Result.success(Unit)
+    return ParseResult.success(Unit)
 }
 
 fun pathname(url: Url): String = url.path()

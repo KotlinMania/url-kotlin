@@ -24,6 +24,7 @@ class SlicingTest {
         assertEquals("user", url[Position.BeforeUsername, Position.AfterUsername])
         assertEquals("pass", url[Position.BeforePassword, Position.AfterPassword])
         assertEquals("domain.com", url[Position.BeforeHost, Position.AfterHost])
+        assertEquals("domain.com", url[Position.BeforeHost..Position.AfterHost])
         assertEquals("9742", url[Position.BeforePort, Position.AfterPort])
         assertEquals("/path/file.ext", url[Position.BeforePath, Position.AfterPath])
         assertEquals("key=val&key2=val2", url[Position.BeforeQuery, Position.AfterQuery])

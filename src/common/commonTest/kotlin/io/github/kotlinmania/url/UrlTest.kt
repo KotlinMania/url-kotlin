@@ -652,11 +652,9 @@ class UrlTest {
         assertEquals("https://github.com/servo/rust-url/issues/188", u.asStr())
     }
 
-    @Test
-    fun size() {
-        val u = Url.parse("https://example.com/").getOrThrow()
-        assertEquals("https://example.com/", u.asStr())
-    }
+    // Upstream `tests/unit.rs::size` asserts `std::mem::size_of::<Url>()`, which has no
+    // cross-platform Kotlin equivalent; upstream `tests/wpt.rs` drives JSON WPT harness files
+    // (`urltestdata.json` / `setters_tests.json`) via filesystem I/O not yet ported to commonTest.
 
     @Test
     fun testSetEmptyHostname() {
@@ -671,32 +669,56 @@ class UrlTest {
 
     @Test
     fun newFilePaths() {
-        val u = Url.parse("file:///foo/bar").getOrThrow()
-        assertEquals("/foo/bar", u.path())
+        assertTrue(Url.fromFilePath("relative").isFailure)
+        assertTrue(Url.fromFilePath("../relative").isFailure)
+
+        val u1 = Url.fromFilePath("/foo/bar").getOrThrow()
+        assertEquals("file:///foo/bar", u1.asStr())
+        assertEquals("/foo/bar", u1.toFilePath().getOrThrow())
+
+        val u2 = Url.fromFilePath("/foo/ba%00r").getOrThrow()
+        assertEquals("file:///foo/ba%2500r", u2.asStr())
+        assertEquals("/foo/ba%00r", u2.toFilePath().getOrThrow())
     }
 
-    @Test
-    fun newPathBadUtf8() {
-        val u = Url.parse("file:///foo/ba%80r").getOrThrow()
-        assertEquals("/foo/ba%80r", u.path())
-    }
+    // Upstream `tests/unit.rs::new_path_bad_utf8` requires raw non-UTF-8 Unix `OsStr::from_bytes`,
+    // which Kotlin `String` cannot represent without UTF-8/UTF-16 decoding.
 
     @Test
     fun newPathWindowsFun() {
-        val u = Url.parse("file:///C:/foo/bar").getOrThrow()
+        val u = Url.fromFilePath("C:\\foo\\bar").getOrThrow()
         assertEquals("/C:/foo/bar", u.path())
+        assertEquals("C:\\foo\\bar", u.toFilePath().getOrThrow())
+
+        val canonical = Url.fromFilePath("\\\\?\\C:\\foo\\bar").getOrThrow()
+        assertEquals("/C:/foo/bar", canonical.path())
+
+        val pctDrive = Url.parse("file:///C%3A/foo/bar").getOrThrow()
+        assertEquals("C:\\foo\\bar", pctDrive.toFilePath().getOrThrow())
     }
 
     @Test
     fun newDirectoryPaths() {
-        val u = Url.parse("file:///foo/bar/").getOrThrow()
-        assertEquals("/foo/bar/", u.path())
+        assertTrue(Url.fromDirectoryPath("relative").isFailure)
+        assertTrue(Url.fromDirectoryPath("../relative").isFailure)
+
+        val unixDir = Url.fromDirectoryPath("/foo/bar").getOrThrow()
+        assertNull(unixDir.host())
+        assertEquals("/foo/bar/", unixDir.path())
+
+        val winDir = Url.fromDirectoryPath("C:\\foo\\bar").getOrThrow()
+        assertNull(winDir.host())
+        assertEquals("/C:/foo/bar/", winDir.path())
     }
 
     @Test
     fun testIdna() {
-        val u = Url.parse("http://example.com").getOrThrow()
-        assertEquals("example.com", u.hostStr())
+        assertTrue(Url.parse("http://goșu.ro").isSuccess)
+        assertEquals(
+            Host.Domain("xn--n3h.net"),
+            Url.parse("http://☃.net/").getOrThrow().host(),
+        )
+        assertTrue(Url.parse("https://r2---sn-huoa-cvhl.googlevideo.com/crossdomain.xml").isSuccess)
     }
 
     @Test
@@ -737,55 +759,172 @@ class UrlTest {
         val origin1 = Url.parse("http://example.net/").getOrThrow().origin()
         val origin2 = Url.parse("http://example.net").getOrThrow().origin()
         assertEquals(origin1, origin2)
+        assertEquals(origin1.hashCode(), origin2.hashCode())
     }
 
     @Test
     fun testOriginUnicodeSerialization() {
-        val origin = Url.parse("http://example.com").getOrThrow().origin()
-        assertEquals("http://example.com", origin.unicodeSerialization())
+        val data =
+            listOf(
+                "http://😅.com" to "http://😅.com",
+                "ftp://😅:🙂@🙂.com" to "ftp://🙂.com",
+                "https://user@😅.com" to "https://😅.com",
+                "http://😅.🙂:40" to "http://😅.🙂:40",
+            )
+        for ((unicodeUrl, expected) in data) {
+            val origin = Url.parse(unicodeUrl).getOrThrow().origin()
+            assertEquals(expected, origin.unicodeSerialization())
+        }
+
+        val asciiUrls =
+            listOf(
+                "http://example.net/",
+                "http://example.net:80/",
+                "http://example.net:81/",
+                "https://example.net",
+                "ftp://example.net",
+                "file://example.net",
+                "http://user:pass@example.net/",
+                "http://127.0.0.1",
+            )
+        for (raw in asciiUrls) {
+            val origin = Url.parse(raw).getOrThrow().origin()
+            assertEquals(origin.asciiSerialization(), origin.unicodeSerialization())
+        }
     }
 
+    // Upstream `tests/unit.rs::test_socket_addrs` requires `std::net::ToSocketAddrs` OS DNS
+    // resolution; here we verify the host and port/default-port extraction inputs.
     @Test
-    fun testSocketAddrs() {
-        val u = Url.parse("http://127.0.0.1:8080").getOrThrow()
-        assertEquals(8080, u.port())
+    fun testSocketAddrsComponents() {
+        val u1 = Url.parse("https://127.0.0.1/").getOrThrow()
+        assertEquals(Host.Ipv4("127.0.0.1"), u1.host())
+        assertEquals(443, u1.portOrKnownDefault())
+
+        val u2 = Url.parse("https://[::1]:9742/").getOrThrow()
+        assertEquals(Host.Ipv6("0000:0000:0000:0000:0000:0000:0000:0001"), u2.host())
+        assertEquals(9742, u2.portOrKnownDefault())
     }
 
     @Test
     fun testDomainEncodingQuirks() {
-        val u = Url.parse("http://example.com").getOrThrow()
-        assertEquals("example.com", u.domain())
+        val data =
+            listOf(
+                Triple("http://example.com", "", ""),
+                Triple("😅.🙂", "xn--j28h.xn--938h", "😅.🙂"),
+                Triple("example.com", "example.com", "example.com"),
+                Triple("mailto:test@example.net", "", ""),
+            )
+        for ((input, expectedAscii, expectedUnicode) in data) {
+            assertEquals(expectedAscii, domainToAscii(input))
+            assertEquals(expectedUnicode, domainToUnicode(input))
+        }
     }
 
     @Test
     fun testExposeInternals() {
-        val u = Url.parse("http://example.com/path?query#fragment").getOrThrow()
-        assertEquals("http", u.scheme())
-        assertEquals("example.com", u.hostStr())
+        val url = Url.parse("https://example.com/path/file.ext?key=val&key2=val2#fragment").getOrThrow()
+        val comps = internalComponents(url)
+        assertEquals(5, comps.schemeEnd)
+        assertEquals(8, comps.usernameEnd)
+        assertEquals(8, comps.hostStart)
+        assertEquals(19, comps.hostEnd)
+        assertNull(comps.port)
+        assertEquals(19, comps.pathStart)
+        assertEquals(33, comps.queryStart)
+        assertEquals(51, comps.fragmentStart)
     }
 
     @Test
     fun testWindowsUncPath() {
-        val u = Url.parse("file://server/share/foo/bar").getOrThrow()
-        assertEquals("server", u.hostStr())
+        val u1 = Url.fromFilePath("\\\\host\\share\\path\\file.txt").getOrThrow()
+        assertEquals("file://host/share/path/file.txt", u1.asStr())
+
+        val u2 = Url.fromFilePath("\\\\höst\\share\\path\\file.txt").getOrThrow()
+        assertEquals("file://xn--hst-sna/share/path/file.txt", u2.asStr())
+
+        val u3 = Url.fromFilePath("\\\\192.168.0.1\\share\\path\\file.txt").getOrThrow()
+        assertEquals(Host.Ipv4("192.168.0.1"), u3.host())
+        assertEquals("\\\\192.168.0.1\\share\\path\\file.txt", u3.toFilePath().getOrThrow())
+
+        val u4 = Url.fromFilePath("\\\\?\\UNC\\host\\share\\path\\file.txt").getOrThrow()
+        assertEquals("file://host/share/path/file.txt", u4.asStr())
+
+        assertTrue(Url.fromFilePath("\\\\.\\some\\path\\file.txt").isFailure)
     }
 
     @Test
     fun testSyntaxViolationCallback() {
-        val u = Url.parse("http://example.com").getOrThrow()
-        assertEquals("http", u.scheme())
+        var violation: SyntaxViolation? = null
+        val url =
+            Url
+                .options()
+                .syntaxViolationCallback { v -> violation = v }
+                .parse("http:////mozilla.org:42")
+                .getOrThrow()
+        assertEquals(42, url.port())
+        assertEquals(SyntaxViolation.ExpectedDoubleSlash, violation)
+        assertEquals("expected //", violation?.errorDescription())
+        assertEquals("expected //", violation?.toString())
     }
 
     @Test
-    fun testSyntaxViolationCallbackLifetimes() {
-        val u = Url.parse("http://example.com").getOrThrow()
-        assertEquals("http", u.scheme())
+    fun testSyntaxViolationCallbackReuse() {
+        var violation: SyntaxViolation? = null
+        val vfn: (SyntaxViolation) -> Unit = { s -> violation = s }
+
+        val u1 =
+            Url
+                .options()
+                .syntaxViolationCallback(vfn)
+                .parse("http:////mozilla.org:42")
+                .getOrThrow()
+        assertEquals(42, u1.port())
+        assertEquals(SyntaxViolation.ExpectedDoubleSlash, violation)
+
+        violation = null
+        val u2 =
+            Url
+                .options()
+                .syntaxViolationCallback(vfn)
+                .parse("http://mozilla.org\\path")
+                .getOrThrow()
+        assertEquals("/path", u2.path())
+        assertEquals(SyntaxViolation.Backslash, violation)
     }
 
     @Test
     fun testSyntaxViolationCallbackTypes() {
-        val u = Url.parse("http://example.com").getOrThrow()
-        assertEquals("http", u.scheme())
+        val data =
+            listOf(
+                Triple("http://mozilla.org/\\foo", SyntaxViolation.Backslash, "backslash"),
+                Triple(
+                    " http://mozilla.org",
+                    SyntaxViolation.C0SpaceIgnored,
+                    "leading or trailing control or space character are ignored in URLs",
+                ),
+                Triple(
+                    "http://user:pass@mozilla.org",
+                    SyntaxViolation.EmbeddedCredentials,
+                    "embedding authentication information (username or password) in an URL is not recommended",
+                ),
+                Triple("http:///mozilla.org", SyntaxViolation.ExpectedDoubleSlash, "expected //"),
+                Triple("file:/foo.txt", SyntaxViolation.ExpectedFileDoubleSlash, "expected // after file:"),
+                Triple("http://mozilla.org/^", SyntaxViolation.NonUrlCodePoint, "non-URL code point"),
+                Triple("http://mozilla.org/%1", SyntaxViolation.PercentDecode, "expected 2 hex digits after %"),
+                Triple(
+                    "http://mozilla.org\t/foo",
+                    SyntaxViolation.TabOrNewlineIgnored,
+                    "tabs or newlines are ignored in URLs",
+                ),
+            )
+        for ((input, expectedViolation, expectedDesc) in data) {
+            val violations = mutableListOf<SyntaxViolation>()
+            val parsed = Url.options().syntaxViolationCallback { violations.add(it) }.parse(input)
+            assertTrue(parsed.isSuccess, "Expected parse success for $input")
+            assertTrue(expectedViolation in violations, "Expected $expectedViolation in $violations for $input")
+            assertEquals(expectedDesc, expectedViolation.errorDescription())
+        }
     }
 
     @Test
@@ -799,14 +938,16 @@ class UrlTest {
 
     @Test
     fun testUrlFromFilePath() {
-        val u = Url.parse("file:///tmp/test.txt").getOrThrow()
-        assertEquals("/tmp/test.txt", u.path())
+        val u = Url.fromFilePath("/tmp/test.txt").getOrThrow()
+        assertEquals("file:///tmp/test.txt", u.asStr())
+        assertEquals("/tmp/test.txt", u.toFilePath().getOrThrow())
     }
 
     @Test
     fun noPanic() {
-        val u = Url.parse("http://example.com").getOrThrow()
-        assertEquals("http", u.scheme())
+        val url = Url.parse("arhttpsps:/.//eom/dae.com/\\\\t\\:").getOrThrow()
+        assertTrue(setHostname(url, "//eom/datcom/\\\\t\\://eom/data.cs").isFailure)
+        assertEquals("arhttpsps", url.scheme())
     }
 
     @Test
@@ -819,8 +960,71 @@ class UrlTest {
 
     @Test
     fun issue864() {
-        val u = Url.parse("http://[::1]:8080/").getOrThrow()
-        assertEquals(8080, u.port())
+        val url = Url.parse("file://").getOrThrow()
+        url.setPath("x")
+        assertEquals("file:///x", url.asStr())
+        assertEquals("/x", url.path())
+    }
+
+    @Test
+    fun testPhaseBSetterOffsetsAndEncodingRegressions() {
+        // Bug 1: setPassword shifts host/path/query/fragment offsets
+        val u1 = Url.parse("http://user@example.com/path?q=1#frag").getOrThrow()
+        u1.setPassword("p@ss").getOrThrow()
+        assertEquals("http://user:p%40ss@example.com/path?q=1#frag", u1.asStr())
+        assertEquals("example.com", u1.hostStr())
+        assertEquals("/path", u1.path())
+        assertEquals("q=1", u1.query())
+        assertEquals("frag", u1.fragment())
+
+        // Bug 2: setScheme shifts offsets and drops new default port
+        val u2 = Url.parse("http://example.com:443/path?k=v#h").getOrThrow()
+        u2.setScheme("https").getOrThrow()
+        assertEquals("https://example.com/path?k=v#h", u2.asStr())
+        assertNull(u2.port())
+        assertEquals("example.com", u2.hostStr())
+        assertEquals("/path", u2.path())
+        assertEquals("k=v", u2.query())
+        assertEquals("h", u2.fragment())
+
+        // Bug 3: setIpHost stores HostInternal.Ipv4 (domain() == null) & setHost uses Host.parse
+        val u3 = Url.parse("http://example.com/").getOrThrow()
+        u3.setIpHost("127.0.0.1").getOrThrow()
+        assertEquals(Host.Ipv4("127.0.0.1"), u3.host())
+        assertNull(u3.domain())
+        assertTrue(u3.setHost("[::zzzz]").isFailure)
+        u3.setHost("☃.net").getOrThrow()
+        assertEquals(Host.Domain("xn--n3h.net"), u3.host())
+
+        // Bug 4: percent-encoding, dot-segment path normalization, port bounds, parseWithParams fragment
+        val u4 = Url.parseWithParams("https://example.com/base#keep", listOf("a" to "1 2")).getOrThrow()
+        assertEquals("https://example.com/base?a=1+2#keep", u4.asStr())
+        assertEquals("keep", u4.fragment())
+        u4.setPath("/a/b/../c?d#e f")
+        assertEquals("/a/c%3Fd%23e%20f", u4.path())
+        u4.setQuery("x=1 2#3")
+        assertEquals("x=1%202%233", u4.query())
+        u4.setFragment("sec 1<2>")
+        assertEquals("sec%201%3C2%3E", u4.fragment())
+        assertTrue(u4.setPort(65536).isFailure)
+        assertTrue(u4.setPort(-1).isFailure)
+
+        // Bug 5: IPv4 > Int.MAX_VALUE, trailing dot, underscore domain, invalid IPv6 rejected
+        assertEquals(Host.Ipv4("255.255.255.255"), Host.parse("4294967295").getOrThrow())
+        assertEquals(Host.Ipv4("127.0.0.1"), Host.parse("127.0.0.1.").getOrThrow())
+        assertEquals(Host.Domain("foo_bar.example.com"), Host.parse("foo_bar.example.com").getOrThrow())
+        assertTrue(Host.parse("[::zzzz]").isFailure)
+        assertFalse(isValidIpv6("::zzzz"))
+
+        // Bug 7: PathSegmentsMut push escapes /, ?, #, space and extend pops on ".."
+        val u7 = Url.parse("https://example.com/a/b").getOrThrow()
+        u7.pathSegmentsMut().getOrThrow().extend(listOf("..", "c/d?e#f g"))
+        assertEquals("https://example.com/a/c%2Fd%3Fe%23f%20g", u7.asStr())
+
+        // Bug 8: ASCII-only digits in port parser and supplementary code points in isUrlCodePoint
+        assertTrue(Url.parse("http://example.com:١٢٣").isFailure)
+        assertTrue(isUrlCodePoint(0x1F600))
+        assertFalse(isUrlCodePoint(0x1FFFE))
     }
 
     @Test

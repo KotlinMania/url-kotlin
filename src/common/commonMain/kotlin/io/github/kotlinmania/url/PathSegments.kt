@@ -1,10 +1,5 @@
 // port-lint: source path_segments.rs
-@file:OptIn(kotlin.experimental.ExperimentalObjCRefinement::class)
-
 package io.github.kotlinmania.url
-
-import kotlin.experimental.ExperimentalObjCRefinement
-import kotlin.native.HiddenFromObjC
 
 /**
  * Exposes methods to manipulate the path of an URL that is not cannot-be-base.
@@ -12,7 +7,6 @@ import kotlin.native.HiddenFromObjC
  * The path always starts with a `/` slash, and is made of slash-separated segments.
  * There is always at least one segment (which may be the empty string).
  */
-@HiddenFromObjC
 public class PathSegmentsMut(
     private val url: Url,
 ) {
@@ -22,7 +16,7 @@ public class PathSegmentsMut(
      * Returns this instance so that method calls can be chained.
      */
     public fun clear(): PathSegmentsMut {
-        url.setPath("/")
+        url.setRawPath("/")
         return this
     }
 
@@ -30,10 +24,24 @@ public class PathSegmentsMut(
      * Push the given segment onto the end of the path.
      */
     public fun push(segment: String): PathSegmentsMut {
-        val encodedSegment = if (url.isSpecial()) segment.replace("\\", "%5C") else segment
+        if (segment == ".") return this
+        if (segment == "..") return pop()
+        val encodedSegment =
+            PercentEncoding.utf8PercentEncode(
+                segment,
+                if (url.isSpecial()) {
+                    PercentEncoding::shouldEncodeSpecialPathSegment
+                } else {
+                    PercentEncoding::shouldEncodePathSegment
+                },
+            )
         val currentPath = url.path()
-        val newPath = if (currentPath.endsWith("/")) "$currentPath$encodedSegment" else "$currentPath/$encodedSegment"
-        url.setPath(newPath)
+        val newPath =
+            when {
+                currentPath.isEmpty() || currentPath == "/" -> "/$encodedSegment"
+                else -> "$currentPath/$encodedSegment"
+            }
+        url.setRawPath(newPath)
         return this
     }
 
@@ -44,7 +52,7 @@ public class PathSegmentsMut(
         val currentPath = url.path()
         val lastSlash = currentPath.lastIndexOf('/')
         val newPath = if (lastSlash > 0) currentPath.substring(0, lastSlash) else "/"
-        url.setPath(newPath)
+        url.setRawPath(newPath)
         return this
     }
 
@@ -59,7 +67,7 @@ public class PathSegmentsMut(
     public fun popIfEmpty(): PathSegmentsMut {
         val currentPath = url.path()
         if (currentPath.endsWith("/") && currentPath.length > 1) {
-            url.setPath(currentPath.removeSuffix("/"))
+            url.setRawPath(currentPath.removeSuffix("/"))
         }
         return this
     }
@@ -69,16 +77,19 @@ public class PathSegmentsMut(
      */
     public fun extend(segments: Iterable<String>): PathSegmentsMut {
         for (segment in segments) {
-            if (segment == "." || segment == "..") continue
-            push(segment)
+            when (segment) {
+                "." -> continue
+                ".." -> pop()
+                else -> push(segment)
+            }
         }
         return this
     }
 
     /**
-     * Append all segments in the given array onto the end of the path.
+     * Append all segments in the given list onto the end of the path.
      */
-    public fun extend(segments: Array<out String>): PathSegmentsMut =
+    public fun extend(segments: List<String>): PathSegmentsMut =
         extend(segments.asIterable())
 
     /**

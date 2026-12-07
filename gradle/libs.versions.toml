@@ -1,11 +1,8 @@
 [versions]
 serialization = "1.13.0"
 kotlin = "2.4.21"
-coroutines = "1.11.0"
 serde = "0.1.12"
 serdeJson = "0.2.0"
-datetime = "0.8.0"
-collectionsImmutable = "0.5.2"
 androidKmp = "9.5.3"
 detekt = "2.0.0-alpha.6"
 ktlint = "14.2.0"
@@ -14,7 +11,6 @@ kotlinxBenchmark = "0.5.0"
 ktlintEngine = "1.8.0"
 
 androidxTestRunner = "1.7.0"
-rustLang = "0.3.2"
 
 [plugins]
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
@@ -29,26 +25,16 @@ kotlin-allopen = { id = "org.jetbrains.kotlin.plugin.allopen", version.ref = "ko
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "serialization" }
-kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 serde = { module = "io.github.kotlinmania:serde-kotlin", version.ref = "serde" }
 serde-json = { module = "io.github.kotlinmania:serde-json-kotlin", version.ref = "serdeJson" }
-kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "datetime" }
-collections-immutable = { module = "org.jetbrains.kotlinx:kotlinx-collections-immutable", version.ref = "collectionsImmutable" }
 kotlinx-benchmark-runtime = { module = "org.jetbrains.kotlinx:kotlinx-benchmark-runtime", version.ref = "kotlinxBenchmark" }
 
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
-rust-lang-kotlin = { module = "io.github.kotlinmania:rust-lang-kotlin", version.ref = "rustLang" }
 
 [bundles]
 url-commonMainApi = [
   "serde",
 ]
-url-commonMain = [
-  "rust-lang-kotlin",
-]
 url-commonTest = [
   "serde-json",
-]
-rust-lang-commonMain = [
-  "rust-lang-kotlin",
 ]

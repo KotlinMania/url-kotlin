@@ -76,9 +76,9 @@ public class FormUrlEncodedSerializer(
     private val target: StringBuilder = StringBuilder(),
     private val startPosition: Int = target.length,
 ) {
-    private var encodingOverrideFn: EncodingOverride = null
+    private var encodingOverrideFn: ((String) -> String)? = null
 
-    public fun encodingOverride(new: EncodingOverride): FormUrlEncodedSerializer {
+    public fun encodingOverride(new: ((String) -> String)?): FormUrlEncodedSerializer {
         encodingOverrideFn = new
         return this
     }

@@ -1,10 +1,5 @@
 // port-lint: source parser.rs
-@file:OptIn(kotlin.experimental.ExperimentalObjCRefinement::class)
-
 package io.github.kotlinmania.url
-
-import kotlin.experimental.ExperimentalObjCRefinement
-import kotlin.native.HiddenFromObjC
 
 /**
  * Errors that can occur during parsing.
@@ -52,7 +47,45 @@ public sealed class ParseError(
     public fun errorDescription(): String = details
 }
 
-public typealias ParseResult<T> = Result<T>
+public sealed class ParseResult<out T> {
+    public data class Ok<out T>(
+        public val value: T,
+    ) : ParseResult<T>()
+
+    public data class Err(
+        public val error: ParseError,
+    ) : ParseResult<Nothing>()
+
+    public val isSuccess: Boolean
+        get() = this is Ok
+
+    public val isFailure: Boolean
+        get() = this is Err
+
+    public fun getOrThrow(): T =
+        when (this) {
+            is Ok -> value
+            is Err -> throw error
+        }
+
+    public fun getOrNull(): T? =
+        when (this) {
+            is Ok -> value
+            is Err -> null
+        }
+
+    public fun exceptionOrNull(): ParseError? =
+        when (this) {
+            is Ok -> null
+            is Err -> error
+        }
+
+    public companion object {
+        public fun <T> success(value: T): ParseResult<T> = Ok(value)
+
+        public fun failure(error: ParseError): ParseResult<Nothing> = Err(error)
+    }
+}
 
 /**
  * Non-fatal syntax violations that can occur during parsing.
@@ -111,7 +144,7 @@ public fun defaultPort(scheme: String): Int? =
         else -> null
     }
 
-public typealias EncodingOverride = ((String) -> String)?
+internal typealias EncodingOverride = ((String) -> String)?
 
 internal interface Pattern {
     fun splitPrefix(input: Input): Boolean
@@ -300,7 +333,6 @@ internal data class HostAndPort(
     val remaining: Input,
 )
 
-@HiddenFromObjC
 internal class Parser internal constructor(
     internal var serialization: StringBuilder = StringBuilder(),
     internal val baseUrl: Url? = null,
@@ -333,29 +365,29 @@ internal class Parser internal constructor(
             var hasAnyDigit = false
             while (true) {
                 val (c, remaining) = currentInput.splitFirst()
-                if (c != null && c.isDigit()) {
+                if (c != null && c in '0'..'9') {
                     port = port * 10 + (c - '0')
                     if (port > 65535) {
-                        return Result.failure(ParseError.InvalidPort)
+                        return ParseResult.failure(ParseError.InvalidPort)
                     }
                     hasAnyDigit = true
                     currentInput = remaining
                 } else if (context == Context.UrlParser && c != null && c !in charArrayOf('/', '\\', '?', '#')) {
-                    return Result.failure(ParseError.InvalidPort)
+                    return ParseResult.failure(ParseError.InvalidPort)
                 } else {
                     break
                 }
             }
 
             if (!hasAnyDigit && context == Context.Setter && !currentInput.isEmpty()) {
-                return Result.failure(ParseError.InvalidPort)
+                return ParseResult.failure(ParseError.InvalidPort)
             }
 
             var optPort: Int? = if (hasAnyDigit) port.toInt() else null
             if (!hasAnyDigit || optPort == defaultPortFn()) {
                 optPort = null
             }
-            return Result.success(Pair(optPort, currentInput))
+            return ParseResult.success(Pair(optPort, currentInput))
         }
 
         public fun parseHost(
@@ -402,38 +434,38 @@ internal class Parser internal constructor(
                     rawSlice.substring(0, minOf(rawSlice.length, nonIgnoredChars))
                 }
             if (schemeType == SchemeType.SpecialNotFile && hostStr.isEmpty()) {
-                return Result.failure(ParseError.EmptyHost)
+                return ParseResult.failure(ParseError.EmptyHost)
             }
             if (!schemeType.isSpecial()) {
                 val hostRes = Host.parseOpaque(hostStr)
                 if (hostRes.isFailure) {
-                    return Result.failure(
-                        hostRes.exceptionOrNull() as? ParseError ?: ParseError.InvalidDomainCharacter,
+                    return ParseResult.failure(
+                        hostRes.exceptionOrNull() ?: ParseError.InvalidDomainCharacter,
                     )
                 }
-                return Result.success(Pair(hostRes.getOrThrow(), input))
+                return ParseResult.success(Pair(hostRes.getOrThrow(), input))
             }
             val hostResult = Host.parse(hostStr)
             if (hostResult.isFailure) {
-                return Result.failure(
-                    hostResult.exceptionOrNull() as? ParseError ?: ParseError.InvalidDomainCharacter,
+                return ParseResult.failure(
+                    hostResult.exceptionOrNull() ?: ParseError.InvalidDomainCharacter,
                 )
             }
-            return Result.success(Pair(hostResult.getOrThrow(), input))
+            return ParseResult.success(Pair(hostResult.getOrThrow(), input))
         }
 
         public fun getFileHost(input: Input): ParseResult<Pair<Host<String>, Input>> {
             val fileHostRes = fileHost(input)
             if (fileHostRes.isFailure) {
-                return Result.failure(
-                    fileHostRes.exceptionOrNull() as? ParseError ?: ParseError.EmptyHost,
+                return ParseResult.failure(
+                    fileHostRes.exceptionOrNull() ?: ParseError.EmptyHost,
                 )
             }
             val (_, hostStr, remaining) = fileHostRes.getOrThrow()
             val parsed = Host.parse(hostStr)
             if (parsed.isFailure) {
-                return Result.failure(
-                    parsed.exceptionOrNull() as? ParseError ?: ParseError.InvalidDomainCharacter,
+                return ParseResult.failure(
+                    parsed.exceptionOrNull() ?: ParseError.InvalidDomainCharacter,
                 )
             }
             val host =
@@ -442,7 +474,7 @@ internal class Parser internal constructor(
                     is Host.Ipv4 -> h
                     is Host.Ipv6 -> h
                 }
-            return Result.success(Pair(host, remaining))
+            return ParseResult.success(Pair(host, remaining))
         }
 
         public fun fileHost(input: Input): ParseResult<Triple<Boolean, String, Input>> {
@@ -473,9 +505,9 @@ internal class Parser internal constructor(
                     rawSlice.substring(0, minOf(rawSlice.length, nonIgnoredChars))
                 }
             if (isWindowsDriveLetter(hostStr)) {
-                return Result.success(Triple(false, "", input))
+                return ParseResult.success(Triple(false, "", input))
             }
-            return Result.success(Triple(true, hostStr, remaining))
+            return ParseResult.success(Triple(true, hostStr, remaining))
         }
 
         public fun lastSlashCanBeRemoved(
@@ -510,7 +542,7 @@ internal class Parser internal constructor(
             if (trimmedInput.startsWith("#")) {
                 return fragmentOnly(baseUrl, trimmedInput)
             } else if (baseUrl.cannotBeABase()) {
-                return Result.failure(ParseError.RelativeUrlWithCannotBeABaseBase)
+                return ParseResult.failure(ParseError.RelativeUrlWithCannotBeABaseBase)
             } else {
                 val schemeType = SchemeType.from(baseUrl.scheme())
                 serialization.clear()
@@ -521,7 +553,7 @@ internal class Parser internal constructor(
                 }
             }
         } else {
-            return Result.failure(ParseError.RelativeUrlWithoutBase)
+            return ParseResult.failure(ParseError.RelativeUrlWithoutBase)
         }
     }
 
@@ -529,7 +561,7 @@ internal class Parser internal constructor(
         val remaining = input.clone()
         val (firstChar, _) = remaining.splitFirst()
         if (firstChar == null || !asciiAlpha(firstChar)) {
-            return Result.failure(ParseError.RelativeUrlWithoutBase)
+            return ParseResult.failure(ParseError.RelativeUrlWithoutBase)
         }
         serialization.clear()
         while (remaining.hasNext()) {
@@ -546,22 +578,22 @@ internal class Parser internal constructor(
                 ':' -> {
                     val schemeEnd = serialization.length
                     val schemeType = SchemeType.from(serialization.toString())
-                    return Result.success(Triple(schemeType, schemeEnd, remaining))
+                    return ParseResult.success(Triple(schemeType, schemeEnd, remaining))
                 }
 
                 else -> {
                     serialization.clear()
-                    return Result.failure(ParseError.RelativeUrlWithoutBase)
+                    return ParseResult.failure(ParseError.RelativeUrlWithoutBase)
                 }
             }
         }
         if (context == Context.Setter) {
             val schemeEnd = serialization.length
             val schemeType = SchemeType.from(serialization.toString())
-            return Result.success(Triple(schemeType, schemeEnd, remaining))
+            return ParseResult.success(Triple(schemeType, schemeEnd, remaining))
         } else {
             serialization.clear()
-            return Result.failure(ParseError.RelativeUrlWithoutBase)
+            return ParseResult.failure(ParseError.RelativeUrlWithoutBase)
         }
     }
 
@@ -664,7 +696,7 @@ internal class Parser internal constructor(
                 val hostStart = "file://".length
                 val parseFileHostRes = parseFileHost(inputAfterNextChar)
                 if (parseFileHostRes.isFailure) {
-                    return Result.failure(parseFileHostRes.exceptionOrNull() ?: ParseError.ParseFailed)
+                    return ParseResult.failure(parseFileHostRes.exceptionOrNull() ?: ParseError.ParseFailed)
                 }
                 val (pathStartFlag, hostRaw, remainingHost) = parseFileHostRes.getOrThrow()
                 var host = hostRaw
@@ -686,7 +718,7 @@ internal class Parser internal constructor(
                 }
                 val (queryStart, fragmentStart) =
                     parseQueryAndFragment(schemeType, schemeEnd, remaining).getOrThrow()
-                return Result.success(
+                return ParseResult.success(
                     Url(
                         serialization = serialization.toString(),
                         schemeEnd = schemeEnd,
@@ -731,7 +763,7 @@ internal class Parser internal constructor(
                 val (queryStart, fragmentStart) =
                     parseQueryAndFragment(schemeType, schemeEnd, remaining).getOrThrow()
 
-                return Result.success(
+                return ParseResult.success(
                     Url(
                         serialization = serialization.toString(),
                         schemeEnd = schemeEnd,
@@ -758,7 +790,7 @@ internal class Parser internal constructor(
                             baseFileUrl.serialization
                         }
                     serialization.append(beforeFragment)
-                    return Result.success(
+                    return ParseResult.success(
                         Url(
                             serialization = serialization.toString(),
                             schemeEnd = baseFileUrl.schemeEnd,
@@ -792,7 +824,7 @@ internal class Parser internal constructor(
                     serialization.append(beforeQuery)
                     val (queryStart, fragmentStart) =
                         parseQueryAndFragment(schemeType, baseFileUrl.schemeEnd, input).getOrThrow()
-                    return Result.success(
+                    return ParseResult.success(
                         Url(
                             serialization = serialization.toString(),
                             schemeEnd = baseFileUrl.schemeEnd,
@@ -851,7 +883,7 @@ internal class Parser internal constructor(
                             parsePath(SchemeType.File, booleanArrayOf(false), pathStart, input)
                         val (queryStart, fragmentStart) =
                             parseQueryAndFragment(SchemeType.File, schemeEnd, remaining).getOrThrow()
-                        return Result.success(
+                        return ParseResult.success(
                             Url(
                                 serialization = serialization.toString(),
                                 schemeEnd = schemeEnd,
@@ -875,7 +907,7 @@ internal class Parser internal constructor(
             val remaining = parsePath(SchemeType.File, booleanArrayOf(false), pathStart, input)
             val (queryStart, fragmentStart) =
                 parseQueryAndFragment(SchemeType.File, schemeEnd, remaining).getOrThrow()
-            return Result.success(
+            return ParseResult.success(
                 Url(
                     serialization = serialization.toString(),
                     schemeEnd = schemeEnd,
@@ -907,7 +939,7 @@ internal class Parser internal constructor(
                         baseUrl.serialization
                     }
                 serialization.append(beforeFragment)
-                return Result.success(
+                return ParseResult.success(
                     Url(
                         serialization = serialization.toString(),
                         schemeEnd = baseUrl.schemeEnd,
@@ -941,7 +973,7 @@ internal class Parser internal constructor(
                 serialization.append(beforeQuery)
                 val (queryStart, fragmentStart) =
                     parseQueryAndFragment(schemeType, baseUrl.schemeEnd, input).getOrThrow()
-                return Result.success(
+                return ParseResult.success(
                     Url(
                         serialization = serialization.toString(),
                         schemeEnd = baseUrl.schemeEnd,
@@ -1054,14 +1086,14 @@ internal class Parser internal constructor(
         val beforeAuthority = serialization.length
         val userinfoRes = parseUserinfo(input, schemeType)
         if (userinfoRes.isFailure) {
-            return Result.failure(userinfoRes.exceptionOrNull() ?: ParseError.ParseFailed)
+            return ParseResult.failure(userinfoRes.exceptionOrNull() ?: ParseError.ParseFailed)
         }
         val (usernameEnd, remainingAfterUserinfo) = userinfoRes.getOrThrow()
         val hasAuthority = beforeAuthority != serialization.length
         val hostStart = toU32(serialization.length).getOrThrow()
         val hostAndPortRes = parseHostAndPort(remainingAfterUserinfo, schemeEnd, schemeType)
         if (hostAndPortRes.isFailure) {
-            return Result.failure(hostAndPortRes.exceptionOrNull() ?: ParseError.ParseFailed)
+            return ParseResult.failure(hostAndPortRes.exceptionOrNull() ?: ParseError.ParseFailed)
         }
         val hostAndPort = hostAndPortRes.getOrThrow()
         val hostEnd = hostAndPort.hostEnd
@@ -1069,7 +1101,7 @@ internal class Parser internal constructor(
         val port = hostAndPort.port
         val remainingAfterHost = hostAndPort.remaining
         if (host == HostInternal.None && hasAuthority) {
-            return Result.failure(ParseError.EmptyHost)
+            return ParseResult.failure(ParseError.EmptyHost)
         }
         val pathStart = toU32(serialization.length).getOrThrow()
         val remaining =
@@ -1122,15 +1154,15 @@ internal class Parser internal constructor(
         val (userinfoCharCountVal, remainingAfterAt) =
             when {
                 lastAt == null -> {
-                    return Result.success(Pair(toU32(serialization.length).getOrThrow(), input))
+                    return ParseResult.success(Pair(toU32(serialization.length).getOrThrow(), input))
                 }
 
                 lastAt.first == 0 -> {
                     val (c, _) = lastAt.second.splitFirst()
                     if (c == '/' || c == '?' || c == '#' || (schemeType.isSpecial() && c == '\\')) {
-                        return Result.failure(ParseError.EmptyHost)
+                        return ParseResult.failure(ParseError.EmptyHost)
                     }
-                    return Result.success(Pair(toU32(serialization.length).getOrThrow(), lastAt.second))
+                    return ParseResult.success(Pair(toU32(serialization.length).getOrThrow(), lastAt.second))
                 }
 
                 else -> {
@@ -1166,7 +1198,7 @@ internal class Parser internal constructor(
         if (hasUsername || hasPassword) {
             serialization.append('@')
         }
-        return Result.success(Pair(finalUsernameEnd, remainingAfterAt))
+        return ParseResult.success(Pair(finalUsernameEnd, remainingAfterAt))
     }
 
     internal fun parseHostAndPort(
@@ -1176,17 +1208,17 @@ internal class Parser internal constructor(
     ): ParseResult<HostAndPort> {
         val hostRes = parseHost(input, schemeType)
         if (hostRes.isFailure) {
-            return Result.failure(hostRes.exceptionOrNull() ?: ParseError.ParseFailed)
+            return ParseResult.failure(hostRes.exceptionOrNull() ?: ParseError.ParseFailed)
         }
         val (host, remainingAfterHost) = hostRes.getOrThrow()
         serialization.append(host.toString())
         val hostEnd = toU32(serialization.length).getOrThrow()
         if (host is Host.Domain && host.domain.isEmpty()) {
             if (remainingAfterHost.startsWith(":")) {
-                return Result.failure(ParseError.EmptyHost)
+                return ParseResult.failure(ParseError.EmptyHost)
             }
             if (schemeType.isSpecial()) {
-                return Result.failure(ParseError.EmptyHost)
+                return ParseResult.failure(ParseError.EmptyHost)
             }
         }
 
@@ -1196,7 +1228,7 @@ internal class Parser internal constructor(
                 val schemeDefaultPort = { defaultPort(serialization.substring(0, schemeEnd)) }
                 val portRes = parsePort(afterColon, schemeDefaultPort, context)
                 if (portRes.isFailure) {
-                    return Result.failure(portRes.exceptionOrNull() ?: ParseError.InvalidPort)
+                    return ParseResult.failure(portRes.exceptionOrNull() ?: ParseError.InvalidPort)
                 }
                 val (parsedPort, remainingAfterPort) = portRes.getOrThrow()
                 if (parsedPort != null) {
@@ -1207,13 +1239,13 @@ internal class Parser internal constructor(
             } else {
                 Pair(null, remainingAfterHost)
             }
-        return Result.success(HostAndPort(hostEnd, host.toInternal(), port, remaining))
+        return ParseResult.success(HostAndPort(hostEnd, host.toInternal(), port, remaining))
     }
 
     internal fun parseFileHost(input: Input): ParseResult<Triple<Boolean, HostInternal, Input>> {
         val fileHostRes = fileHost(input)
         if (fileHostRes.isFailure) {
-            return Result.failure(fileHostRes.exceptionOrNull() ?: ParseError.ParseFailed)
+            return ParseResult.failure(fileHostRes.exceptionOrNull() ?: ParseError.ParseFailed)
         }
         val (_, hostStr, remaining) = fileHostRes.getOrThrow()
         val hasHost: Boolean
@@ -1224,7 +1256,7 @@ internal class Parser internal constructor(
         } else {
             val parsedRes = Host.parse(hostStr)
             if (parsedRes.isFailure) {
-                return Result.failure(parsedRes.exceptionOrNull() ?: ParseError.InvalidDomainCharacter)
+                return ParseResult.failure(parsedRes.exceptionOrNull() ?: ParseError.InvalidDomainCharacter)
             }
             val parsed = parsedRes.getOrThrow()
             if (parsed is Host.Domain && parsed.domain == "localhost") {
@@ -1236,7 +1268,7 @@ internal class Parser internal constructor(
                 host = parsed.toInternal()
             }
         }
-        return Result.success(Triple(hasHost, host, remaining))
+        return ParseResult.success(Triple(hasHost, host, remaining))
     }
 
     public fun parsePathStart(
@@ -1468,7 +1500,7 @@ internal class Parser internal constructor(
 
         val (queryStart, fragmentStart) =
             parseQueryAndFragment(schemeType, schemeEnd, remaining).getOrThrow()
-        return Result.success(
+        return ParseResult.success(
             Url(
                 serialization = serialization.toString(),
                 schemeEnd = schemeEnd,
@@ -1502,12 +1534,12 @@ internal class Parser internal constructor(
                 if (remaining != null) {
                     currentInput = remaining
                 } else {
-                    return Result.success(Pair(queryStart, null))
+                    return ParseResult.success(Pair(queryStart, null))
                 }
             }
 
             null -> {
-                return Result.success(Pair(null, null))
+                return ParseResult.success(Pair(null, null))
             }
 
             else -> {}
@@ -1517,7 +1549,7 @@ internal class Parser internal constructor(
         serialization.append('#')
         val afterHash = if (first == '#') afterFirst else currentInput
         parseFragment(afterHash)
-        return Result.success(Pair(queryStart, fragmentStart))
+        return ParseResult.success(Pair(queryStart, fragmentStart))
     }
 
     internal class QueryPartIter(
@@ -1621,7 +1653,7 @@ internal class Parser internal constructor(
         serialization.append('#')
         val afterHash = input.splitPrefix('#') ?: input
         parseFragment(afterHash)
-        return Result.success(
+        return ParseResult.success(
             Url(
                 serialization = serialization.toString(),
                 schemeEnd = baseUrl.schemeEnd,
@@ -1725,23 +1757,61 @@ internal fun checkUrlCodePoint(
         val b = nextInput.nextOrNull()
         if (a == null ||
             b == null ||
-            (!a.isDigit() && a !in 'a'..'f' && a !in 'A'..'F') ||
-            (!b.isDigit() && b !in 'a'..'f' && b !in 'A'..'F')
+            (a !in '0'..'9' && a !in 'a'..'f' && a !in 'A'..'F') ||
+            (b !in '0'..'9' && b !in 'a'..'f' && b !in 'A'..'F')
         ) {
             vfn(SyntaxViolation.PercentDecode)
         }
+    } else if (c.isHighSurrogate()) {
+        val nextInput = input.clone()
+        val low = nextInput.nextOrNull()
+        if (low != null && low.isLowSurrogate()) {
+            val codePoint = 0x10000 + ((c.code - 0xD800) shl 10) + (low.code - 0xDC00)
+            if (!isUrlCodePoint(codePoint)) {
+                vfn(SyntaxViolation.NonUrlCodePoint)
+            }
+        } else {
+            vfn(SyntaxViolation.NonUrlCodePoint)
+        }
+    } else if (c.isLowSurrogate()) {
+        // Low surrogate of a supplementary code point already validated with its high surrogate.
     } else if (!isUrlCodePoint(c)) {
         vfn(SyntaxViolation.NonUrlCodePoint)
     }
 }
 
-public fun isUrlCodePoint(c: Char): Boolean =
-    when (c) {
-        in 'a'..'z', in 'A'..'Z', in '0'..'9' -> true
-        '!', '$', '&', '\'', '(', ')', '*', '+', ',', '-', '.', '/', ':', ';', '=', '?', '@', '_', '~' -> true
-        in '\u00A0'..'\uD7FF', in '\uE000'..'\uFDCF', in '\uFDF0'..'\uFFFD' -> true
+public fun isUrlCodePoint(codePoint: Int): Boolean =
+    when {
+        codePoint in 'a'.code..'z'.code ||
+            codePoint in 'A'.code..'Z'.code ||
+            codePoint in '0'.code..'9'.code -> true
+        codePoint == '!'.code ||
+            codePoint == '$'.code ||
+            codePoint == '&'.code ||
+            codePoint == '\''.code ||
+            codePoint == '('.code ||
+            codePoint == ')'.code ||
+            codePoint == '*'.code ||
+            codePoint == '+'.code ||
+            codePoint == ','.code ||
+            codePoint == '-'.code ||
+            codePoint == '.'.code ||
+            codePoint == '/'.code ||
+            codePoint == ':'.code ||
+            codePoint == ';'.code ||
+            codePoint == '='.code ||
+            codePoint == '?'.code ||
+            codePoint == '@'.code ||
+            codePoint == '_'.code ||
+            codePoint == '~'.code -> true
+        codePoint in 0x00A0..0xD7FF ||
+            codePoint in 0xE000..0xFDCF ||
+            codePoint in 0xFDF0..0xFFFD -> true
+        codePoint in 0x10000..0x10FFFD && (codePoint and 0xFFFF) < 0xFFFE -> true
         else -> false
     }
+
+public fun isUrlCodePoint(c: Char): Boolean = isUrlCodePoint(c.code)
 
 public fun c0ControlOrSpace(ch: Char): Boolean = ch <= ' '
 
@@ -1751,9 +1821,9 @@ public fun asciiAlpha(ch: Char): Boolean = ch in 'a'..'z' || ch in 'A'..'Z'
 
 public fun toU32(i: Int): ParseResult<Int> =
     if (i >= 0) {
-        Result.success(i)
+        ParseResult.success(i)
     } else {
-        Result.failure(ParseError.Overflow)
+        ParseResult.failure(ParseError.Overflow)
     }
 
 public fun isNormalizedWindowsDriveLetter(segment: String): Boolean =

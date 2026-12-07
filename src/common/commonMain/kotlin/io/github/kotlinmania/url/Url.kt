@@ -1,5 +1,3 @@
-@file:OptIn(kotlin.experimental.ExperimentalObjCRefinement::class)
-
 package io.github.kotlinmania.url
 
 import io.github.kotlinmania.serde.SerdeError
@@ -9,24 +7,21 @@ import io.github.kotlinmania.serdecore.de.Deserializer
 import io.github.kotlinmania.serdecore.de.Visitor
 import io.github.kotlinmania.serdecore.ser.Serialize
 import io.github.kotlinmania.serdecore.ser.Serializer
-import kotlin.experimental.ExperimentalObjCRefinement
-import kotlin.native.HiddenFromObjC
 
-@HiddenFromObjC
 public class ParseOptions(
     internal val baseUrl: Url? = null,
-    internal val encodingOverride: EncodingOverride = null,
+    internal val encodingOverride: ((String) -> String)? = null,
     internal val violationFn: ((SyntaxViolation) -> Unit)? = null,
 ) {
     public fun baseUrl(new: Url?): ParseOptions = ParseOptions(new, encodingOverride, violationFn)
 
-    public fun encodingOverride(new: EncodingOverride): ParseOptions =
+    public fun encodingOverride(new: ((String) -> String)?): ParseOptions =
         ParseOptions(baseUrl, new, violationFn)
 
     public fun syntaxViolationCallback(new: ((SyntaxViolation) -> Unit)?): ParseOptions =
         ParseOptions(baseUrl, encodingOverride, new)
 
-    public fun parse(input: String): Result<Url> {
+    public fun parse(input: String): ParseResult<Url> {
         val parser =
             Parser(
                 baseUrl = baseUrl,
@@ -38,7 +33,6 @@ public class ParseOptions(
     }
 }
 
-@HiddenFromObjC
 public class Url
     @PublishedApi
     internal constructor(
@@ -60,35 +54,39 @@ public class Url
             override fun <D : Deserializer> deserialize(deserializer: D): SerdeResult<Url> =
                 deserializer.deserializeStr(UrlVisitor)
 
-            public fun parse(input: String): Result<Url> = options().parse(input)
+            public fun parse(input: String): ParseResult<Url> = options().parse(input)
 
             public fun parseWithParams(
                 input: String,
-                pairs: List<Pair<String, String>>,
-            ): Result<Url> {
+                pairs: Iterable<Pair<String, String>>,
+            ): ParseResult<Url> {
                 val url = options().parse(input)
                 if (url.isSuccess) {
-                    url.getOrThrow().queryPairsMut().extendPairs(pairs)
+                    url
+                        .getOrThrow()
+                        .queryPairsMut()
+                        .extendPairs(pairs)
+                        .finish()
                 }
                 return url
             }
 
             public fun options(): ParseOptions = ParseOptions()
 
-            public fun fromFilePath(path: String): Result<Url> = pathToFileUrl(path)
+            public fun fromFilePath(path: String): ParseResult<Url> = pathToFileUrl(path)
 
-            public fun fromDirectoryPath(path: String): Result<Url> {
+            public fun fromDirectoryPath(path: String): ParseResult<Url> {
                 val url = fromFilePath(path)
                 if (url.isSuccess && !url.getOrThrow().serialization.endsWith("/")) {
                     val u = url.getOrThrow()
                     u.serialization += "/"
-                    return Result.success(u)
+                    return ParseResult.success(u)
                 }
                 return url
             }
         }
 
-        public fun join(input: String): Result<Url> =
+        public fun join(input: String): ParseResult<Url> =
             ParseOptions(baseUrl = this).parse(input)
 
         public fun makeRelative(url: Url): String? {
@@ -355,7 +353,7 @@ public class Url
 
         public fun origin(): Origin = urlOrigin(this)
 
-        public fun toFilePath(): Result<String> = fileUrlToPath(this)
+        public fun toFilePath(): ParseResult<String> = fileUrlToPath(this)
 
         public fun scheme(): String = serialization.substring(0, schemeEnd)
 
@@ -458,8 +456,10 @@ public class Url
                 serialization = serialization.substring(0, it)
             }
             if (fragment != null) {
+                val cleaned = fragment.filter { !asciiTabOrNewLine(it) }
+                val encoded = PercentEncoding.utf8PercentEncode(cleaned, PercentEncoding::shouldEncodeFragment)
                 fragmentStart = serialization.length
-                serialization += "#$fragment"
+                serialization += "#$encoded"
             } else {
                 fragmentStart = null
                 stripTrailingSpacesFromOpaquePath()
@@ -473,8 +473,18 @@ public class Url
                 queryStart = null
             }
             if (query != null) {
+                val cleaned = query.filter { !asciiTabOrNewLine(it) }
+                val encoded =
+                    PercentEncoding.utf8PercentEncode(
+                        cleaned,
+                        if (isSpecial()) {
+                            PercentEncoding::shouldEncodeSpecialQuery
+                        } else {
+                            PercentEncoding::shouldEncodeQuery
+                        },
+                    )
                 queryStart = serialization.length
-                serialization += "?$query"
+                serialization += "?$encoded"
             } else {
                 queryStart = null
                 if (savedFragment == null) stripTrailingSpacesFromOpaquePath()
@@ -492,59 +502,64 @@ public class Url
             return UrlQuery(this, savedFragment)
         }
 
-        public fun setPath(path: String) {
+        internal fun setRawPath(pathString: String) {
             val afterPath = takeAfterPath()
             val oldAfterPathPos = serialization.length
-            val cbabs = cannotBeABase()
-            val pathString =
-                if (cbabs) {
-                    if (path.startsWith("/")) "%2F${path.substring(1)}" else path
-                } else if (path.isEmpty() && !isSpecial() && hasHost()) {
-                    ""
-                } else {
-                    "/${path.trimStart('/')}"
-                }
             serialization = serialization.substring(0, pathStart) + pathString
             restoreAfterPath(oldAfterPathPos, afterPath)
         }
 
-        public fun pathSegmentsMut(): Result<PathSegmentsMut> {
-            if (cannotBeABase()) return Result.failure(ParseError.NotSupported("cannot be a base"))
-            return Result.success(PathSegmentsMut(this))
+        public fun setPath(path: String) {
+            val cleaned = path.filter { !asciiTabOrNewLine(it) }
+            val cbabs = cannotBeABase()
+            val pathString =
+                if (cbabs) {
+                    val encoded = PercentEncoding.utf8PercentEncode(cleaned, PercentEncoding::shouldEncodeControls)
+                    if (encoded.startsWith("/")) "%2F${encoded.substring(1)}" else encoded
+                } else if (cleaned.isEmpty() && !isSpecial() && hasHost()) {
+                    ""
+                } else {
+                    normalizeAndEncodePath(cleaned, isSpecial())
+                }
+            setRawPath(pathString)
         }
 
-        public fun setPort(port: Int?): Result<Unit> {
+        public fun pathSegmentsMut(): ParseResult<PathSegmentsMut> {
+            if (cannotBeABase()) return ParseResult.failure(ParseError.NotSupported("cannot be a base"))
+            return ParseResult.success(PathSegmentsMut(this))
+        }
+
+        public fun setPort(port: Int?): ParseResult<Unit> {
             if (!hasHost() || host() == Host.Domain("") || scheme() == "file") {
-                return Result.failure(ParseError.NotSupported("setPort"))
+                return ParseResult.failure(ParseError.NotSupported("setPort"))
+            }
+            if (port != null && port !in 0..65535) {
+                return ParseResult.failure(ParseError.InvalidPort)
             }
             var effectivePort = port
             if (effectivePort != null && effectivePort == defaultPort(scheme())) {
                 effectivePort = null
             }
             setPortInternal(effectivePort)
-            return Result.success(Unit)
+            return ParseResult.success(Unit)
         }
 
-        public fun setHost(host: String?): Result<Unit> {
-            if (cannotBeABase()) return Result.failure(ParseError.CannotSetHost)
+        public fun setHost(host: String?): ParseResult<Unit> {
+            if (cannotBeABase()) return ParseResult.failure(ParseError.CannotSetHost)
 
             val schemeType = scheme()
             if (host != null) {
                 if (host.isEmpty() && isSpecial() && schemeType != "file") {
-                    return Result.failure(ParseError.EmptyHost)
+                    return ParseResult.failure(ParseError.EmptyHost)
                 }
-                var hostSubstr = host
-                if (!host.startsWith("[") || !host.endsWith("]")) {
-                    val colonIdx = host.indexOf(':')
-                    when {
-                        colonIdx == 0 -> return Result.failure(ParseError.InvalidDomainCharacter)
-                        colonIdx > 0 -> hostSubstr = host.substring(0, colonIdx)
-                    }
+                val parsed = if (isSpecial()) Host.parse(host) else Host.parseOpaque(host)
+                if (parsed.isFailure) {
+                    return ParseResult.failure(parsed.exceptionOrNull() ?: ParseError.InvalidDomainCharacter)
                 }
-                setHostInternal(Host.Domain(hostSubstr), null)
+                setHostInternal(parsed.getOrThrow(), null)
             } else if (hasHost()) {
                 if (isSpecial() && schemeType != "file") {
-                    return Result.failure(ParseError.EmptyHost)
+                    return ParseResult.failure(ParseError.EmptyHost)
                 }
                 if (serialization.length == pathStart) serialization += "/"
                 val newPathStart = if (schemeType == "file") schemeEnd + 3 else schemeEnd + 1
@@ -559,32 +574,45 @@ public class Url
                 queryStart = queryStart?.let { it - offset }
                 fragmentStart = fragmentStart?.let { it - offset }
             }
-            return Result.success(Unit)
+            return ParseResult.success(Unit)
         }
 
-        public fun setIpHost(address: String): Result<Unit> {
-            if (cannotBeABase()) return Result.failure(ParseError.NotSupported("setIpHost"))
-            val isIpv6 = address.startsWith("[") || (isValidIpv6(address) && address.contains(':'))
-            if (isIpv6) {
-                val inner = if (address.startsWith("[")) address.substring(1, address.length - 1) else address
-                val expanded = expandIpv6(inner)
-                val shortened = shortenIpv6(expanded)
-                setHostInternal(Host.Domain("[$shortened]"), null)
-                this.host = HostInternal.Ipv6(expanded)
+        public fun setIpHost(address: String): ParseResult<Unit> {
+            if (cannotBeABase()) return ParseResult.failure(ParseError.NotSupported("setIpHost"))
+            if (address.startsWith("[") || address.contains(':')) {
+                val inner =
+                    if (address.startsWith("[")) {
+                        if (!address.endsWith("]")) return ParseResult.failure(ParseError.InvalidIpv6Address)
+                        address.substring(1, address.length - 1)
+                    } else {
+                        address
+                    }
+                val parsed = parseIpv6Addr(inner)
+                if (parsed.isFailure) return ParseResult.failure(ParseError.InvalidIpv6Address)
+                setHostInternal(Host.Ipv6(parsed.getOrThrow()), null)
             } else {
-                setHostInternal(Host.Domain(address), null)
+                val parsedV4 = parseIpv4Addr(address) ?: return ParseResult.failure(ParseError.InvalidIpv4Address)
+                setHostInternal(Host.Ipv4(parsedV4), null)
             }
-            return Result.success(Unit)
+            return ParseResult.success(Unit)
         }
 
-        public fun setPassword(password: String?): Result<Unit> {
+        public fun setPassword(password: String?): ParseResult<Unit> {
             if (!hasHost() || host() == Host.Domain("") || scheme() == "file") {
-                return Result.failure(ParseError.NotSupported("setPassword"))
+                return ParseResult.failure(ParseError.NotSupported("setPassword"))
             }
             val pwd = password.orEmpty()
             if (pwd.isNotEmpty()) {
+                val encodedPwd = PercentEncoding.utf8PercentEncode(pwd, PercentEncoding::shouldEncodeUserInfo)
+                val oldLen = serialization.length
                 val hostAndAfter = serialization.substring(hostStart)
-                serialization = serialization.substring(0, usernameEnd) + ":$pwd@$hostAndAfter"
+                serialization = serialization.substring(0, usernameEnd) + ":$encodedPwd@$hostAndAfter"
+                val delta = serialization.length - oldLen
+                hostStart += delta
+                hostEnd += delta
+                pathStart += delta
+                queryStart = queryStart?.let { it + delta }
+                fragmentStart = fragmentStart?.let { it + delta }
             } else if (usernameEnd < serialization.length && serialization[usernameEnd] == ':') {
                 val start = usernameEnd
                 val end = if (schemeEnd + 3 == usernameEnd) hostStart else hostStart - 1
@@ -596,17 +624,18 @@ public class Url
                 queryStart = queryStart?.let { it - offset }
                 fragmentStart = fragmentStart?.let { it - offset }
             }
-            return Result.success(Unit)
+            return ParseResult.success(Unit)
         }
 
-        public fun setUsername(username: String): Result<Unit> {
+        public fun setUsername(username: String): ParseResult<Unit> {
             if (!hasHost() || host() == Host.Domain("") || scheme() == "file") {
-                return Result.failure(ParseError.NotSupported("setUsername"))
+                return ParseResult.failure(ParseError.NotSupported("setUsername"))
             }
+            val encodedUser = PercentEncoding.utf8PercentEncode(username, PercentEncoding::shouldEncodeUserInfo)
             val usernameStart = schemeEnd + 3
             val afterUsername = serialization.substring(usernameEnd)
             val oldLen = serialization.length
-            serialization = serialization.substring(0, usernameStart) + username
+            serialization = serialization.substring(0, usernameStart) + encodedUser
             val newUsernameEmpty = serialization.length == usernameStart
             serialization +=
                 when {
@@ -615,39 +644,47 @@ public class Url
                     else -> afterUsername
                 }
             val delta = serialization.length - oldLen
-            usernameEnd = serialization.length - afterUsername.length +
-                if (newUsernameEmpty && afterUsername.startsWith("@")) {
-                    1
-                } else if (!newUsernameEmpty && !afterUsername.startsWith("@") && !afterUsername.startsWith(":")) {
-                    1
-                } else {
-                    0
-                }
+            usernameEnd = usernameStart + encodedUser.length
             hostStart += delta
             hostEnd += delta
             pathStart += delta
             queryStart = queryStart?.let { it + delta }
             fragmentStart = fragmentStart?.let { it + delta }
-            return Result.success(Unit)
+            return ParseResult.success(Unit)
         }
 
-        public fun setScheme(scheme: String): Result<Unit> {
-            if (scheme.isEmpty() || !scheme.first().isLetter()) {
-                return Result.failure(ParseError.NotSupported("setScheme"))
+        public fun setScheme(scheme: String): ParseResult<Unit> {
+            if (scheme.isEmpty() || !asciiAlpha(scheme.first())) {
+                return ParseResult.failure(ParseError.NotSupported("setScheme"))
+            }
+            for (c in scheme) {
+                val valid = asciiAlpha(c) || c in '0'..'9' || c == '+' || c == '-' || c == '.'
+                if (!valid) return ParseResult.failure(ParseError.NotSupported("setScheme"))
             }
             val newScheme = scheme.lowercase()
             val oldScheme = scheme()
             if (newScheme == "file" || oldScheme == "file") {
-                return Result.failure(ParseError.NotSupported("setScheme"))
+                return ParseResult.failure(ParseError.NotSupported("setScheme"))
             }
             val newIsSpecial = newScheme in specialSchemes
             val oldIsSpecial = oldScheme in specialSchemes
-            if (newIsSpecial != oldIsSpecial) return Result.failure(ParseError.NotSupported("setScheme"))
-            if (newIsSpecial && !hasHost()) return Result.failure(ParseError.NotSupported("setScheme"))
+            if (newIsSpecial != oldIsSpecial) return ParseResult.failure(ParseError.NotSupported("setScheme"))
+            if (newIsSpecial && !hasHost()) return ParseResult.failure(ParseError.NotSupported("setScheme"))
             val oldSchemeEnd = schemeEnd
+            val delta = newScheme.length - oldSchemeEnd
             schemeEnd = newScheme.length
             serialization = newScheme + serialization.substring(oldSchemeEnd)
-            return Result.success(Unit)
+            usernameEnd += delta
+            hostStart += delta
+            hostEnd += delta
+            pathStart += delta
+            queryStart = queryStart?.let { it + delta }
+            fragmentStart = fragmentStart?.let { it + delta }
+            val currentPort = port
+            if (currentPort != null && currentPort == defaultPort(newScheme)) {
+                setPortInternal(null)
+            }
+            return ParseResult.success(Unit)
         }
 
         // --- Internal helpers ---
@@ -772,7 +809,6 @@ public class Url
         override fun hashCode(): Int = serialization.hashCode()
     }
 
-@HiddenFromObjC
 public data class UrlQuery(
     internal var url: Url?,
     internal var fragment: String?,
@@ -790,7 +826,7 @@ public data class UrlQuery(
         return this
     }
 
-    public fun extendPairs(pairs: List<Pair<String, String>>): UrlQuery {
+    public fun extendPairs(pairs: Iterable<Pair<String, String>>): UrlQuery {
         for ((key, value) in pairs) appendPair(key, value)
         return this
     }
@@ -873,17 +909,65 @@ private fun decodePercent(s: String): String? {
     }
 }
 
-internal fun pathToFileUrl(path: String): Result<Url> {
-    val isWindowsDrive =
-        path.length >= 2 &&
-            path[0].isLetter() &&
-            (path[1] == ':' && (path.length == 2 || path[2] == '/' || path[2] == '\\'))
-    val isWindowsPrefix = path.startsWith("\\\\?\\") || path.startsWith("//?/")
-    val isUnc = (path.startsWith("\\\\") || path.startsWith("//")) && !isWindowsPrefix
+private fun normalizeAndEncodePath(path: String, special: Boolean): String {
+    val withSlashes = if (special) path.replace('\\', '/') else path
+    val trimmed = withSlashes.trimStart('/')
+    if (trimmed.isEmpty()) return "/"
+    val rawSegments = trimmed.split('/')
+    val stack = ArrayList<String>(rawSegments.size)
+    var endsWithDotSegment = false
+    for (idx in rawSegments.indices) {
+        val seg = rawSegments[idx]
+        val isLast = idx == rawSegments.lastIndex
+        val lower = seg.lowercase()
+        when {
+            lower == "." || lower == "%2e" -> {
+                if (isLast) endsWithDotSegment = true
+            }
+            lower == ".." || lower == ".%2e" || lower == "%2e." || lower == "%2e%2e" -> {
+                if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
+                if (isLast) endsWithDotSegment = true
+            }
+            else -> {
+                stack.add(PercentEncoding.utf8PercentEncode(seg, PercentEncoding::shouldEncodePath))
+            }
+        }
+    }
+    if (endsWithDotSegment) {
+        stack.add("")
+    }
+    return "/" + stack.joinToString("/")
+}
 
-    val normalizedPath = path.replace('\\', '/')
-    if (!normalizedPath.startsWith("/") && !isWindowsDrive && !isWindowsPrefix && !isUnc) {
-        return Result.failure(ParseError.NotSupported("relative path"))
+internal fun pathToFileUrl(path: String): ParseResult<Url> {
+    if (path.startsWith("\\\\.\\") || path.startsWith("//./")) {
+        return ParseResult.failure(ParseError.NotSupported("local device path"))
+    }
+    val effectivePath =
+        when {
+            path.startsWith("\\\\?\\UNC\\") || path.startsWith("\\\\?\\unc\\") -> {
+                "\\\\" + path.substring(8)
+            }
+            path.startsWith("//?/UNC/") || path.startsWith("//?/unc/") -> {
+                "//" + path.substring(8)
+            }
+            path.startsWith("\\\\?\\") || path.startsWith("//?/") -> {
+                path.substring(4)
+            }
+            else -> {
+                path
+            }
+        }
+
+    val isWindowsDrive =
+        effectivePath.length >= 2 &&
+            asciiAlpha(effectivePath[0]) &&
+            (effectivePath[1] == ':' && (effectivePath.length == 2 || effectivePath[2] == '/' || effectivePath[2] == '\\'))
+    val isUnc = effectivePath.startsWith("\\\\") || effectivePath.startsWith("//")
+
+    val normalizedPath = effectivePath.replace('\\', '/')
+    if (!normalizedPath.startsWith("/") && !isWindowsDrive && !isUnc) {
+        return ParseResult.failure(ParseError.NotSupported("relative path"))
     }
 
     if (isUnc) {
@@ -891,8 +975,9 @@ internal fun pathToFileUrl(path: String): Result<Url> {
         val slashIdx = trimmed.indexOf('/')
         val server = if (slashIdx >= 0) trimmed.substring(0, slashIdx) else trimmed
         val rest = if (slashIdx >= 0) trimmed.substring(slashIdx) else "/"
-        val parsedHost = Host.parse(server).getOrNull() ?: return Result.failure(ParseError.InvalidDomainCharacter)
-        val hostStr = server
+        if (server.isEmpty()) return ParseResult.failure(ParseError.EmptyHost)
+        val parsedHost = Host.parse(server).getOrNull() ?: return ParseResult.failure(ParseError.InvalidDomainCharacter)
+        val hostStr = parsedHost.toString()
         val rawSegments = rest.split('/').filter { it.isNotEmpty() }
         val encodedSegments = rawSegments.map { encodePathSegment(it) }
         val pathStr = "/" + encodedSegments.joinToString("/")
@@ -903,7 +988,7 @@ internal fun pathToFileUrl(path: String): Result<Url> {
         val hostEnd = hostStart + hostStr.length
         val hostInternal = parsedHost.toInternal()
         val pathStart = hostEnd
-        return Result.success(
+        return ParseResult.success(
             Url(
                 serialization = serialization,
                 schemeEnd = schemeEnd,
@@ -936,37 +1021,42 @@ internal fun pathToFileUrl(path: String): Result<Url> {
     return Url.parse(serialization)
 }
 
-internal fun fileUrlToPath(url: Url): Result<String> {
-    if (url.scheme() != "file") return Result.failure(ParseError.NotSupported("scheme is not file"))
+internal fun fileUrlToPath(url: Url): ParseResult<String> {
+    if (url.scheme() != "file") return ParseResult.failure(ParseError.NotSupported("scheme is not file"))
     val h = url.host()
     val hostOk = h == null || (h is Host.Domain && (h.domain == "localhost" || h.domain == ""))
     val isUnc = h != null && !hostOk
 
-    val segments = url.pathSegments() ?: return Result.failure(ParseError.NotSupported("no path segments"))
+    val segments = url.pathSegments() ?: return ParseResult.failure(ParseError.NotSupported("no path segments"))
     val decodedSegments = mutableListOf<String>()
     for (seg in segments) {
-        val dec = decodePercent(seg) ?: return Result.failure(ParseError.NotSupported("invalid percent encoding"))
-        if ('\u0000' in dec) return Result.failure(ParseError.NotSupported("contains null byte"))
+        val dec = decodePercent(seg) ?: return ParseResult.failure(ParseError.NotSupported("invalid percent encoding"))
+        if ('\u0000' in dec) return ParseResult.failure(ParseError.NotSupported("contains null byte"))
         decodedSegments.add(dec)
     }
 
     if (isUnc) {
-        val server = (h as? Host.Domain)?.domain ?: return Result.failure(ParseError.NotSupported("invalid unc host"))
+        val server =
+            when (h) {
+                is Host.Domain -> h.domain
+                is Host.Ipv4 -> h.address
+                is Host.Ipv6 -> h.toString()
+            }
         val joined = decodedSegments.joinToString("\\")
-        return Result.success("\\\\$server\\$joined")
+        return ParseResult.success("\\\\$server\\$joined")
     }
 
     if (decodedSegments.isNotEmpty() &&
         decodedSegments[0].length == 2 &&
-        decodedSegments[0][0].isLetter() &&
+        asciiAlpha(decodedSegments[0][0]) &&
         decodedSegments[0][1] == ':'
     ) {
         val drive = decodedSegments[0]
         val rest = decodedSegments.drop(1)
-        return Result.success(if (rest.isEmpty()) "$drive\\" else "$drive\\" + rest.joinToString("\\"))
+        return ParseResult.success(if (rest.isEmpty()) "$drive\\" else "$drive\\" + rest.joinToString("\\"))
     }
 
-    return Result.success("/" + decodedSegments.joinToString("/"))
+    return ParseResult.success("/" + decodedSegments.joinToString("/"))
 }
 
 internal object UrlVisitor : Visitor<Url> {
