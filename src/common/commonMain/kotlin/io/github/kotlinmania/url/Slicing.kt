@@ -1,10 +1,5 @@
 // port-lint: source slicing.rs
-@file:OptIn(kotlin.experimental.ExperimentalObjCRefinement::class)
-
 package io.github.kotlinmania.url
-
-import kotlin.experimental.ExperimentalObjCRefinement
-import kotlin.native.HiddenFromObjC
 
 /**
  * Associated slice output type for indexing.
@@ -21,7 +16,6 @@ public typealias Output = String
  * - When a given component is not present, its "before" and "after" position
  *   are the same and component ordering is preserved.
  */
-@HiddenFromObjC
 public enum class Position {
     BeforeScheme,
     AfterScheme,

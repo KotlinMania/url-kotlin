@@ -1,19 +1,16 @@
 // port-lint: source origin.rs
-@file:OptIn(kotlin.experimental.ExperimentalObjCRefinement::class)
-
 package io.github.kotlinmania.url
 
-import kotlin.experimental.ExperimentalObjCRefinement
-import kotlin.native.HiddenFromObjC
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
-private var counter: Long = 0L
+@OptIn(ExperimentalAtomicApi::class)
+private val counter = AtomicLong(0L)
 
-@HiddenFromObjC
 public data class OpaqueOrigin(
     public val id: Long,
 )
 
-@HiddenFromObjC
 public sealed class Origin {
     public data class Tuple(
         public val scheme: String,
@@ -26,7 +23,8 @@ public sealed class Origin {
     ) : Origin()
 
     public companion object {
-        public fun newOpaque(): Origin = Opaque(OpaqueOrigin(++counter))
+        @OptIn(ExperimentalAtomicApi::class)
+        public fun newOpaque(): Origin = Opaque(OpaqueOrigin(counter.addAndFetch(1L)))
     }
 
     public fun isTuple(): Boolean = this is Tuple
@@ -56,7 +54,7 @@ public sealed class Origin {
             is Tuple -> {
                 val hostStr =
                     when (host) {
-                        is Host.Domain -> domainToUnicode(host.domain)
+                        is Host.Domain -> Idna.domainToUnicode(host.domain)
                         else -> host.toString()
                     }
                 if (defaultPort(scheme) == port) {

@@ -702,21 +702,34 @@ class UrlTest {
     @Test
     fun testFormUrlencoded() {
         val pairs = listOf("foo" to "é&", "bar" to "", "foo" to "#")
-        val u = Url.parse("http://example.com/?foo=%C3%A9%26&bar=&foo=%23").getOrThrow()
-        val queryPairs = u.queryPairs().toList()
-        assertEquals(pairs, queryPairs)
+        val encoded = FormUrlEncodedSerializer.new().extendPairs(pairs).finish()
+        assertEquals("foo=%C3%A9%26&bar=&foo=%23", encoded)
+        assertEquals(pairs, parseFormUrlencodedBytes(encoded.encodeToByteArray()))
     }
 
     @Test
     fun testFormSerialize() {
-        val u = Url.parse("http://example.com/?foo=%C3%A9%26&bar=&foo=%23&json").getOrThrow()
-        assertEquals("foo=%C3%A9%26&bar=&foo=%23&json", u.query())
+        val encoded =
+            FormUrlEncodedSerializer
+                .new()
+                .appendPair("foo", "é&")
+                .appendPair("bar", "")
+                .appendPair("foo", "#")
+                .appendKeyOnly("json")
+                .finish()
+        assertEquals("foo=%C3%A9%26&bar=&foo=%23&json", encoded)
     }
 
     @Test
     fun formUrlencodedEncodingOverride() {
-        val u = Url.parse("http://example.com/?FOO=BAR&XML").getOrThrow()
-        assertEquals("FOO=BAR&XML", u.query())
+        val encoded =
+            FormUrlEncodedSerializer
+                .new()
+                .encodingOverride { s -> s.map { if (it in 'a'..'z') it.uppercaseChar() else it }.joinToString("") }
+                .appendPair("foo", "bar")
+                .appendKeyOnly("xml")
+                .finish()
+        assertEquals("FOO=BAR&XML", encoded)
     }
 
     @Test
