@@ -6,12 +6,9 @@ import io.github.kotlinmania.formurlencoded.Serializer
 import io.github.kotlinmania.formurlencoded.Target
 import io.github.kotlinmania.formurlencoded.parse
 import io.github.kotlinmania.percentencoding.utf8PercentEncode
-import io.github.kotlinmania.rustlang.alloc.alloc.Global
-import io.github.kotlinmania.rustlang.alloc.io.error.new
 import io.github.kotlinmania.rustlang.alloc.io.util.Split
 import io.github.kotlinmania.rustlang.alloc.io.util.split
 import io.github.kotlinmania.rustlang.alloc.string.RustAllocString
-import io.github.kotlinmania.rustlang.alloc.vec.Vec
 import io.github.kotlinmania.rustlang.core.char.methods.isAsciiAlphabetic
 import io.github.kotlinmania.rustlang.core.cmp.Ordering
 import io.github.kotlinmania.rustlang.core.cmp.Ordering.Equal
@@ -20,17 +17,13 @@ import io.github.kotlinmania.rustlang.core.cmp.Ordering.Less
 import io.github.kotlinmania.rustlang.core.cmp.cmp
 import io.github.kotlinmania.rustlang.core.convert.AsRef
 import io.github.kotlinmania.rustlang.core.fmt.DebugStruct
-import io.github.kotlinmania.rustlang.core.io.error.Error
-import io.github.kotlinmania.rustlang.core.io.error.ErrorKind
 import io.github.kotlinmania.rustlang.core.mem.AddressableLocal
 import io.github.kotlinmania.rustlang.core.mem.PrimitiveLayouts
 import io.github.kotlinmania.rustlang.core.mem.RustMutableReference
 import io.github.kotlinmania.rustlang.core.mem.allocateNativeCell
 import io.github.kotlinmania.rustlang.core.mem.get
+import io.github.kotlinmania.rustlang.core.net.*
 import io.github.kotlinmania.rustlang.core.net.ipaddr.IpAddr
-import io.github.kotlinmania.rustlang.core.net.socketaddr.SocketAddr
-import io.github.kotlinmania.rustlang.core.num.rustFromStrRadixUShort
-import io.github.kotlinmania.rustlang.core.num.saturatingSub
 import io.github.kotlinmania.rustlang.core.ops.range.Bound
 import io.github.kotlinmania.rustlang.core.ops.range.RangeBounds
 import io.github.kotlinmania.rustlang.core.option.Option
@@ -38,11 +31,13 @@ import io.github.kotlinmania.rustlang.core.ptr.mutptr.len
 import io.github.kotlinmania.rustlang.core.result.Result
 import io.github.kotlinmania.rustlang.core.slice.asMutPtr
 import io.github.kotlinmania.rustlang.core.slice.len
-import io.github.kotlinmania.rustlang.core.slice.splitAt
 import io.github.kotlinmania.rustlang.core.str.len
 import io.github.kotlinmania.rustlang.core.str.rustChars
-import io.github.kotlinmania.rustlang.std.path.Path
-import io.github.kotlinmania.rustlang.std.path.PathBuf
+import io.github.kotlinmania.serde.de.Error
+import io.github.kotlinmania.serdecore.de.Deserialize
+import io.github.kotlinmania.serdecore.de.Deserializer
+import io.github.kotlinmania.serdecore.de.Visitor
+import io.github.kotlinmania.serdecore.ser.Serialize
 import io.github.kotlinmania.url.host.Host
 import io.github.kotlinmania.url.host.HostInternal
 import io.github.kotlinmania.url.host.parseCow
@@ -59,6 +54,9 @@ import io.github.kotlinmania.url.parser.USERINFO
 import io.github.kotlinmania.url.parser.defaultPort
 import io.github.kotlinmania.url.parser.toU32
 import io.github.kotlinmania.url.pathsegments.PathSegmentsMut
+import io.github.kotlinmania.url.pathsegments.new
+
+public typealias Value = Url
 
 public typealias Finished = Url
 
@@ -92,7 +90,7 @@ public open class Url(
     public var queryStart: UInt?,
     // Before '?', unlike Position.QueryStart
     public var fragmentStart: UInt?,
-) : AsRef<String> {
+) : AsRef<String>, Serialize, Deserialize {
     public open fun clone(): Url = Url(serialization, schemeEnd, usernameEnd, hostStart, hostEnd, host, port, pathStart, queryStart, fragmentStart)
 
     /**
@@ -130,8 +128,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * // Base without a trailing slash
      * val base = when (val tryResult = Url.parse("https://example.net/a/b.html")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
@@ -166,7 +164,7 @@ public open class Url(
      * [ParseError]: enum.ParseError.html
      * [makeRelative]: #method.makeRelative
      */
-    public open fun join(input: String): Result<Url, ParseError> = Url.options().baseUrl(this).parse(input.asStr())
+    public open fun join(input: String): Result<Url, ParseError> = Url.options().baseUrl(this).parse(input)
 
     /**
      * Creates a relative URL if possible, with this URL as the base URL.
@@ -176,8 +174,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val base = when (val tryResult = Url.parse("https://example.net/a/b.html")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val url = when (val tryResult = Url.parse("https://example.net/a/c.png")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
@@ -209,7 +207,7 @@ public open class Url(
         // Extract the filename of both URIs, these need to be handled separately
         fun extractPathFilename(s: String): Pair<String, String> {
             val lastSlashIdx = s.rfind('/').unwrapOr(0)
-            val (path, filename) = s.splitAt(lastSlashIdx)
+            val (path, filename) = run { val s = s; val i = lastSlashIdx; Pair(s.substring(0, i), s.substring(i)) }
             return if (filename.isEmpty()) {
                 Pair(path, "")
             } else {
@@ -226,8 +224,8 @@ public open class Url(
         // We ignore username/password at this point
         // The path has to be transformed
         val relative = RustAllocString.new()
-        val (basePath, baseFilename) = extractPathFilename(this.path().asStr())
-        val (urlPath, urlFilename) = extractPathFilename(url.path().asStr())
+        val (basePath, baseFilename) = extractPathFilename(this.path())
+        val (urlPath, urlFilename) = extractPathFilename(url.path())
         val basePath1 = basePath.split('/').peekable()
         val urlPath1 = urlPath.split('/').peekable()
         // Skip over the common prefix
@@ -265,7 +263,7 @@ public open class Url(
                 if (!relative.isEmpty()) {
                     relative.push('/')
                 }
-                relative.pushStr(urlFilename.asStr())
+                relative.pushStr(urlFilename)
             }
         }
         // Query and fragment are only taken from the other URI
@@ -274,7 +272,7 @@ public open class Url(
             else -> {
                 val query = matchVal
                 relative.push('?')
-                relative.pushStr(query.asStr())
+                relative.pushStr(query)
             }
         }
         when (val matchVal1 = url.fragment()) {
@@ -282,7 +280,7 @@ public open class Url(
             else -> {
                 val fragment = matchVal1
                 relative.push('#')
-                relative.pushStr(fragment.asStr())
+                relative.pushStr(fragment)
             }
         }
         return relative
@@ -296,11 +294,11 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val urlStr = "https://example.net/"
-     * val url = when (val tryResult = Url.parse(urlStr.asStr())) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
+     * val url = when (val tryResult = Url.parse(urlStr)) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.asStr() == urlStr)
      * return Result.Ok(Unit)
      * ```
@@ -316,11 +314,11 @@ public open class Url(
      *
      * ```kotlin
      * import io.github.kotlinmania.rustlang.alloc.string.RustAllocString
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val urlStr = "https://example.net/"
-     * val url = when (val tryResult = Url.parse(urlStr.asStr())) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
+     * val url = when (val tryResult = Url.parse(urlStr)) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(RustAllocString.from(url) == urlStr)
      * return Result.Ok(Unit)
      * ```
@@ -354,7 +352,7 @@ public open class Url(
                 return Result.Err<Unit, RustAllocString>(RustAllocString.from((a).toString() + " != " + b + " (" + "self . byte_at (self . scheme_end)" + " != " + "b':'" + ") for URL " + (this.serialization)))
             }
         }
-        if (this.slice(this.schemeEnd + 1u until Int.MAX_VALUE).asStr().startsWith("//")) {
+        if (this.slice(this.schemeEnd + 1u until Int.MAX_VALUE).startsWith("//")) {
             // URL with authority
             if (this.usernameEnd != this.serialization.len().toUInt()) {
                 when (this.byteAt(this.usernameEnd)) {
@@ -443,7 +441,7 @@ public open class Url(
                 val portStr = this.slice(this.hostEnd + 1u until this.pathStart)
                 run {
                     val a8 = this.port
-                    val b8: UShort? = rustFromStrRadixUShort(portStr.asStr(), 10u).expect("Couldn't parse port?")
+                    val b8 = (portStr.toUShortOrNull()?.let { Result.Ok<UShort, String>(it) } ?: Result.Err<UShort, String>("failed to parse UShort")).expect("Couldn't parse port?")
                     if (a8 != b8) {
                         return Result.Err<Unit, RustAllocString>(RustAllocString.from((a8).toString() + " != " + b8 + " (" + "self . port" + " != " + "Some (port_str . parse ::< u16 > () . expect (\"Couldn't parse port?\"))" + ") for URL " + (this.serialization)))
                     }
@@ -492,7 +490,7 @@ public open class Url(
                     return Result.Err<Unit, RustAllocString>(RustAllocString.from((a13).toString() + " != " + b13 + " (" + "self . port" + " != " + "None" + ") for URL " + (this.serialization)))
                 }
             }
-            if (this.path().asStr().startsWith("//")) {
+            if (this.path().startsWith("//")) {
                 run {
                     val a14 = this.byteAt(this.schemeEnd + 1u)
                     val b14 = 47u.toUByte()
@@ -566,7 +564,7 @@ public open class Url(
                 }
             } else {}
         }
-        val other = Url.parse(this.asStr().asStr()).expect("Failed to parse myself?")
+        val other = Url.parse(this.asStr()).expect("Failed to parse myself?")
         run {
             val a20 = this.serialization
             val b20 = other.serialization
@@ -648,8 +646,8 @@ public open class Url(
      *
      * ```kotlin
      * import host.Host
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      * import origin.Origin
      *
      * val url = when (val tryResult = Url.parse("ftp://example.com/foo")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
@@ -661,8 +659,8 @@ public open class Url(
      *
      * ```kotlin
      * import host.Host
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      * import origin.Origin
      *
      * val url = when (val tryResult = Url.parse("blob:https://example.com/foo")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
@@ -673,8 +671,8 @@ public open class Url(
      * URL with `file` scheme:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("file:///tmp/foo")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(!url.origin().isTuple())
@@ -686,8 +684,8 @@ public open class Url(
      * URL with other scheme:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("foo:bar")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(!url.origin().isTuple())
@@ -702,15 +700,15 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("file:///tmp/foo")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.scheme() == "file")
      * return Result.Ok(Unit)
      * ```
      */
-    public open fun scheme(): String = this.slice(0u until this.schemeEnd).asStr()
+    public open fun scheme(): String = this.slice(0u until this.schemeEnd)
 
     /**
      * Return whether the URL is special (has a special scheme)
@@ -718,8 +716,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * check(when (val tryResult = Url.parse("http:///tmp/foo")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }.isSpecial())
      * check(when (val tryResult = Url.parse("file:///tmp/foo")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }.isSpecial())
@@ -744,8 +742,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("ftp://rms@example.com")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.hasAuthority())
@@ -758,7 +756,7 @@ public open class Url(
      */
     public open fun hasAuthority(): Boolean {
         check(this.byteAt(this.schemeEnd) == 58u.toUByte())
-        return this.slice(this.schemeEnd until Int.MAX_VALUE).asStr().startsWith("://")
+        return this.slice(this.schemeEnd until Int.MAX_VALUE).startsWith("://")
     }
 
     /**
@@ -776,8 +774,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("unix:/run/foo.socket")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.authority() == "")
@@ -794,11 +792,11 @@ public open class Url(
      */
     public open fun authority(): String {
         val schemeSeparatorLen = ("://").length.toUInt()
-        return (if (this.hasAuthority() && this.pathStart > this.schemeEnd + schemeSeparatorLen) {
+        return if (this.hasAuthority() && this.pathStart > this.schemeEnd + schemeSeparatorLen) {
             this.slice(this.schemeEnd + schemeSeparatorLen until this.pathStart)
         } else {
             ""
-        }).asStr()
+        }
     }
 
     /**
@@ -811,8 +809,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("ftp://rms@example.com")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(!url.cannotBeABase())
@@ -823,7 +821,7 @@ public open class Url(
      * return Result.Ok(Unit)
      * ```
      */
-    public open fun cannotBeABase(): Boolean = !this.slice(this.schemeEnd + 1u until Int.MAX_VALUE).asStr().startsWith('/')
+    public open fun cannotBeABase(): Boolean = !this.slice(this.schemeEnd + 1u until Int.MAX_VALUE).startsWith('/')
 
     /**
      * Return the username for this URL (typically the empty string)
@@ -832,8 +830,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("ftp://rms@example.com")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.username() == "rms")
@@ -846,11 +844,11 @@ public open class Url(
      */
     public open fun username(): String {
         val schemeSeparatorLen = ("://").length.toUInt()
-        return (if (this.hasAuthority() && this.usernameEnd > this.schemeEnd + schemeSeparatorLen) {
+        return if (this.hasAuthority() && this.usernameEnd > this.schemeEnd + schemeSeparatorLen) {
             this.slice(this.schemeEnd + schemeSeparatorLen until this.usernameEnd)
         } else {
             ""
-        }).asStr()
+        }
     }
 
     /**
@@ -859,8 +857,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("ftp://rms:secret123@example.com")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.password() == "secret123")
@@ -876,12 +874,12 @@ public open class Url(
     public open fun password(): String? {
         // This ':' is not the one marking a port number since a host can not be empty.
         // (Except for file: URLs, which do not have port numbers.)
-        return (if (this.hasAuthority() && this.usernameEnd != this.serialization.len().toUInt() && this.byteAt(this.usernameEnd) == 58u.toUByte()) {
+        return if (this.hasAuthority() && this.usernameEnd != this.serialization.len().toUInt() && this.byteAt(this.usernameEnd) == 58u.toUByte()) {
             check(this.byteAt(this.hostStart - 1u) == 64u.toUByte())
             this.slice(this.usernameEnd + 1u until this.hostStart - 1u)
         } else {
             null
-        }).asStr()
+        }
     }
 
     /**
@@ -890,8 +888,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("ftp://rms@example.com")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.hasHost())
@@ -923,8 +921,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("https://127.0.0.1/index.html")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.hostStr() == "127.0.0.1")
@@ -940,11 +938,11 @@ public open class Url(
      * ```
      */
     public open fun hostStr(): String? =
-        (if (this.hasHost()) {
+        if (this.hasHost()) {
             this.slice(this.hostStart until this.hostEnd)
         } else {
             null
-        }).asStr()
+        }
 
     /**
      * Return the parsed representation of the host for this URL.
@@ -959,8 +957,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("https://127.0.0.1/index.html")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.host() != null)
@@ -995,8 +993,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("https://127.0.0.1/")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.domain() == null)
@@ -1010,10 +1008,10 @@ public open class Url(
      * ```
      */
     public open fun domain(): String? =
-        (when (this.host) {
+        when (this.host) {
             HostInternal.Domain -> this.slice(this.hostStart until this.hostEnd)
             else -> null
-        }).asStr()
+        }
 
     /**
      * Return the port number for this URL, if any.
@@ -1024,8 +1022,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("https://example.com")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.port() == null)
@@ -1050,8 +1048,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("foo://example.com")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.portOrKnownDefault() == null)
@@ -1065,72 +1063,6 @@ public open class Url(
     public open fun portOrKnownDefault(): UShort? = (this.port ?: defaultPort(this.scheme()))
 
     /**
-     * Resolve a URL’s host and port number to `SocketAddr`.
-     *
-     * If the URL has the default port number of a scheme that is unknown to this library,
-     * `defaultPortNumber` provides an opportunity to provide the actual port number.
-     * In non-example code this should be implemented either simply as `|| None`,
-     * or by matching on the URL’s `.scheme()`.
-     *
-     * If the host is a domain, it is resolved using the standard library’s DNS support.
-     *
-     * # Examples
-     *
-     * ```kotlin
-     * import io.github.kotlinmania.rustlang.std.net.*
-     * import io.github.kotlinmania.rustlang.std.net.TcpStream
-     *
-     * val url = Url.Url.parse("https://example.net/").unwrap()
-     * val addrs = url.socketAddrs({ null }).unwrap()
-     * TcpStream.connect(addrs)
-     * ```
-     *
-     * ```kotlin
-     * import io.github.kotlinmania.rustlang.alloc.vec.Vec
-     * import io.github.kotlinmania.rustlang.core.io.error.Error
-     * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
-     * import net.SocketAddr
-     *
-     * / **
-     *  * With application-specific known default port numbers
-     *  * /
-     * fun socketAddrs(url: Url): Result<Vec<io.github.kotlinmania.rustlang.std.net.SocketAddr, Global>, Error> {
-     *     return url.socketAddrs({ when (url.scheme()) {
-     *         "socks5", "socks5h" -> 1080u.toUShort()
-     *         else -> null
-     *     } })
-     * }
-     * ```
-     */
-    public open fun socketAddrs(defaultPortNumber: () -> UShort?): Result<Vec<SocketAddr, Global>, Error> {
-        // Note: trying to avoid the Vec allocation by returning `implementation AsRef<[SocketAddr]>`
-        // causes borrowck issues because the return value borrows `defaultPortNumber`:
-        //
-        // https://github.com/rust-lang/rfcs/blob/master/text/1951-expand-impl-trait.md#scoping-for-type-and-scope-parameters
-        //
-        // > This RFC proposes that *all* type parameters are considered in scope
-        // > for `implementation Trait` in return position
-        fun <T> ioResult(opt: T?, message: String): Result<T, Error> = (opt?.let { Result.Ok<T, Error>(it) } ?: Result.Err<T, Error>(Error.new(ErrorKind.InvalidData, message)))
-        val host = when (val tryResult = ioResult(this.host(), "No host name in the URL")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Vec<SocketAddr, Global>, Error>(tryResult.errValue()) }
-        val port = when (val tryResult = ioResult((this.portOrKnownDefault() ?: defaultPortNumber()), "No port number in the URL")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Vec<SocketAddr, Global>, Error>(tryResult.errValue()) }
-        return Result.Ok<Vec<SocketAddr, Global>, Error>(when (host) {
-            is Host.Domain -> {
-                val (domain) = host
-                Vec.from((when (val tryResult = Pair(domain, port).toSocketAddrs()) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Vec<SocketAddr, Global>, Error>(tryResult.errValue()) }).toList())
-            }
-            is Host.Ipv4 -> {
-                val (ip) = host
-                Vec.from(listOf(Pair(ip, port).into()))
-            }
-            is Host.Ipv6 -> {
-                val (ip1) = host
-                Vec.from(listOf(Pair(ip1, port).into()))
-            }
-        })
-    }
-
-    /**
      * Return the path for this URL, as a percent-encoded ASCII string.
      * For cannot-be-a-base URLs, this is an arbitrary string that doesn’t start with '/'.
      * For other URLs, this starts with a '/' slash
@@ -1139,8 +1071,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("https://example.com/api/versions?page=2")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.path() == "/api/versions")
@@ -1152,7 +1084,7 @@ public open class Url(
      * ```
      */
     public open fun path(): String =
-        (run {
+        run {
             val matchVal = Pair(this.queryStart, this.fragmentStart)
             when {
                 matchVal.first == null && matchVal.second == null -> this.slice(this.pathStart until Int.MAX_VALUE)
@@ -1165,7 +1097,7 @@ public open class Url(
                     this.slice(this.pathStart until nextComponentStart1)
                 }
             }
-        }).asStr()
+        }
 
     /**
      * Unless this URL is cannot-be-a-base,
@@ -1180,8 +1112,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("https://example.com/foo/bar")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * var pathSegments = when (val tryResult = (url.pathSegments()?.let { Result.Ok<Split<Char>, String>(it) } ?: Result.Err<Split<Char>, String>("cannot be base"))) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
@@ -1212,8 +1144,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      * import parser.ParseError
      *
      * fun run(): Result<Unit, ParseError> {
@@ -1233,7 +1165,7 @@ public open class Url(
      * ```
      */
     public open fun query(): String? =
-        (run {
+        run {
             val matchVal = Pair(this.queryStart, this.fragmentStart)
             when {
                 matchVal.first == null -> null
@@ -1249,7 +1181,7 @@ public open class Url(
                     this.slice(queryStart1 + 1u until fragmentStart)
                 }
             }
-        }).asStr()
+        }
 
     /**
      * Parse the URL’s query string, if any, as `application / x - www - form - urlencoded`
@@ -1258,8 +1190,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("https://example.com/products?page=2&sort=desc")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * var pairs = url.queryPairs()
@@ -1289,8 +1221,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * val url = when (val tryResult = Url.parse("https://example.com/data.csv#row=4")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.fragment() == "row=4")
@@ -1303,7 +1235,7 @@ public open class Url(
         this.fragmentStart?.let({ start ->
             check(this.byteAt(start) == 35u.toUByte())
             this.slice(start + 1u until Int.MAX_VALUE)
-        }).asStr()
+        })
 
     public open fun <R> mutate(f: (Parser) -> R): R {
         val parser = Parser.forSetter((this.serialization).also { this.serialization = RustAllocString.default() })
@@ -1318,8 +1250,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("https://example.com/data.csv")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.asStr() == "https://example.com/data.csv")
@@ -1347,7 +1279,7 @@ public open class Url(
             val input = fragment
             this.fragmentStart = toU32(this.serialization.len()).unwrap()
             this.serialization.push('#')
-            this.mutate({ parser -> parser.parseFragment(Input.newNoTrim(input.asStr())) })
+            this.mutate({ parser -> parser.parseFragment(Input.newNoTrim(input)) })
         } else {
             this.fragmentStart = null
             this.stripTrailingSpacesFromOpaquePath()
@@ -1379,8 +1311,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("https://example.com/products")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.asStr() == "https://example.com/products")
@@ -1410,7 +1342,7 @@ public open class Url(
             val schemeEnd = this.schemeEnd
             this.mutate({ parser ->
                 val vfn = parser.violationFn
-                parser.parseQuery(schemeType, schemeEnd, Input.newTrimTabAndNewlines(input.asStr(), vfn))
+                parser.parseQuery(schemeType, schemeEnd, Input.newTrimTabAndNewlines(input, vfn))
             })
         } else {
             this.queryStart = null
@@ -1428,8 +1360,8 @@ public open class Url(
      * The return value has a method-chaining API:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("https://example.net?lang=fr#nav")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * check(url.query() == "lang=fr")
@@ -1492,8 +1424,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("https://example.com")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * url.setPath("api/comments")
@@ -1525,15 +1457,15 @@ public open class Url(
         this.serialization.truncate(this.pathStart.toInt())
         this.mutate({ parser ->
             if (cannotBeABase) {
-                if (path1.asStr().startsWith('/')) {
+                if (path1.startsWith('/')) {
                     parser.serialization.pushStr("%2F")
                     path1 = path1.substring(1)
                 }
-                parser.parseCannotBeABasePath(Input.newNoTrim(path1.asStr()))
+                parser.parseCannotBeABasePath(Input.newNoTrim(path1))
             } else {
                 val localStorageL1781C16 = AddressableLocal(true, PrimitiveLayouts.BOOL)
                 // Note
-                parser.parsePathStart(schemeType, RustMutableReference(localStorageL1781C16.asMutPtr(), localStorageL1781C16.layout), Input.newNoTrim(path1.asStr()))
+                parser.parsePathStart(schemeType, RustMutableReference(localStorageL1781C16.asMutPtr(), localStorageL1781C16.layout), Input.newNoTrim(path1))
             }
         })
         this.restoreAfterPath(oldAfterPathPos, afterPath.asStr())
@@ -1572,7 +1504,7 @@ public open class Url(
                 adjust(index1)
             }
         }
-        this.serialization.pushStr(afterPath.asStr())
+        this.serialization.pushStr(afterPath)
     }
 
     /**
@@ -1586,8 +1518,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("ssh://example.net:2048/")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * when (val tryResult = url.setPort(4096).mapErr({ "cannot be base" })) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
@@ -1600,8 +1532,8 @@ public open class Url(
      * Known default port numbers are not reflected:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("https://example.org/")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * when (val tryResult = url.setPort(443).mapErr({ "cannot be base" })) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
@@ -1612,8 +1544,8 @@ public open class Url(
      * Cannot set port for cannot-be-a-base URLs:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("mailto:rms@example.net")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setPort(80)
@@ -1706,8 +1638,8 @@ public open class Url(
      * Change host:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("https://example.net")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setHost("rust-lang.org")
@@ -1719,8 +1651,8 @@ public open class Url(
      * Remove host:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("foo://example.net")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setHost(null)
@@ -1732,8 +1664,8 @@ public open class Url(
      * Cannot remove host for `special` schemes (e.g. `http`):
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("https://example.net")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setHost(null)
@@ -1745,8 +1677,8 @@ public open class Url(
      * Cannot change or remove host for cannot-be-a-base URLs:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("mailto:rms@example.net")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setHost("rust-lang.org")
@@ -1777,7 +1709,7 @@ public open class Url(
             }
             var hostSubstr = host1
             // Otherwise, if c is U+003A (:) and the [] flag is unset, then
-            if (!host1.asStr().startsWith('[') || !host1.asStr().endsWith(']')) {
+            if (!host1.startsWith('[') || !host1.endsWith(']')) {
                 run {
                     val matchVal = host1.indexOf(':').takeIf { it >= 0 }
                     when {
@@ -1795,9 +1727,9 @@ public open class Url(
                 }
             }
             if (SchemeType.from(this.scheme()).isSpecial()) {
-                this.setHostInternal(when (val tryResult = Host.parseCow(hostSubstr.asStr())) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Unit, ParseError>(tryResult.errValue()) }, Option.None<UShort?>())
+                this.setHostInternal(when (val tryResult = Host.parseCow(hostSubstr)) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Unit, ParseError>(tryResult.errValue()) }, Option.None<UShort?>())
             } else {
-                this.setHostInternal(when (val tryResult = Host.parseOpaqueCow(hostSubstr.asStr())) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Unit, ParseError>(tryResult.errValue()) }, Option.None<UShort?>())
+                this.setHostInternal(when (val tryResult = Host.parseOpaqueCow(hostSubstr)) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Unit, ParseError>(tryResult.errValue()) }, Option.None<UShort?>())
             }
         } else if (this.hasHost()) {
             if (schemeType.isSpecial() && !schemeType.isFile()) {
@@ -1903,8 +1835,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("http://example.com")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * url.setIpHost("127.0.0.1".parse().unwrap())
@@ -1916,8 +1848,8 @@ public open class Url(
      * Cannot change URL's from mailto(cannot-be-base) to ip:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("mailto:rms@example.com")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setIpHost("127.0.0.1".parse().unwrap())
@@ -1953,8 +1885,8 @@ public open class Url(
      * # Examples
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("mailto:rmz@example.com")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setPassword("secretPassword")
@@ -2054,8 +1986,8 @@ public open class Url(
      * Cannot setup username from mailto(cannot-be-base)
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("mailto:rmz@example.com")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setUsername("user1")
@@ -2067,8 +1999,8 @@ public open class Url(
      * Setup username to user1
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("ftp://:secre1@example.com/")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setUsername("user1")
@@ -2100,7 +2032,7 @@ public open class Url(
             when {
                 matchVal.first == true && matchVal.second != null && matchVal.second == '@' -> {
                     removedBytes += 1u
-                    this.serialization.pushStr(afterUsername[1 until afterUsername.size].asStr())
+                    this.serialization.pushStr(afterUsername[1 until afterUsername.size])
                 }
                 matchVal.first == false && matchVal.second != null && matchVal.second == '@' -> {
                     this.serialization.pushStr(afterUsername.asStr())
@@ -2165,8 +2097,8 @@ public open class Url(
      * Change the URL’s scheme from `https` to `http`:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("https://example.net")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setScheme("http")
@@ -2177,8 +2109,8 @@ public open class Url(
      * Change the URL’s scheme from `foo` to `bar`:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("foo://example.net")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setScheme("bar")
@@ -2190,8 +2122,8 @@ public open class Url(
      * Cannot change URL’s scheme from `https` to `foõ`:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("https://example.net")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setScheme("foõ")
@@ -2203,8 +2135,8 @@ public open class Url(
      * Cannot change URL’s scheme from `mailto` (cannot-be-a-base) to `https`:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("mailto:rms@example.net")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setScheme("https")
@@ -2215,8 +2147,8 @@ public open class Url(
      * Cannot change the URL’s scheme from `foo` to `https`:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("foo://example.net")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setScheme("https")
@@ -2227,8 +2159,8 @@ public open class Url(
      * Cannot change the URL’s scheme from `http` to `foo`:
      *
      * ```kotlin
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      *
      * var url = when (val tryResult = Url.parse("http://example.net")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
      * val result = url.setScheme("foo")
@@ -2239,7 +2171,7 @@ public open class Url(
      */
     public open fun setScheme(scheme: String): Result<Unit, Unit> {
         val parser = Parser.forSetter(RustAllocString.new())
-        val remaining = when (val tryResult = parser.parseScheme(Input.newNoTrim(scheme.asStr()))) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Unit, Unit>(tryResult.errValue()) }
+        val remaining = when (val tryResult = parser.parseScheme(Input.newNoTrim(scheme))) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Unit, Unit>(tryResult.errValue()) }
         val newSchemeType = SchemeType.from(parser.serialization)
         val oldSchemeType = SchemeType.from(this.scheme())
         // If url’s scheme is a special scheme and buffer is not a special scheme, then return.
@@ -2275,7 +2207,7 @@ public open class Url(
                 adjust(index1)
             }
         }
-        parser.serialization.pushStr(this.slice(oldSchemeEnd until Int.MAX_VALUE).asStr())
+        parser.serialization.pushStr(this.slice(oldSchemeEnd until Int.MAX_VALUE))
         this.serialization = parser.serialization
         // Update the port so it can be removed
         // If it is the scheme's default
@@ -2287,72 +2219,31 @@ public open class Url(
     }
 
     /**
-     * Assuming the URL is in the `file` scheme or similar,
-     * convert its path to an absolute `std.path.Path`.
+     * Serialize with Serde using the internal representation of the `Url` struct.
      *
-     * **Note:** This does not actually check the URL’s `scheme`,
-     * and may give nonsensical results for other schemes.
-     * It is the user’s responsibility to check the URL’s scheme before calling this.
+     * The corresponding `deserializeInternal` method sacrifices some invariant-checking
+     * for speed, compared to the `Deserialize` trait impl.
      *
-     * ```kotlin
-     * import io.github.kotlinmania.rustlang.std.net.*
-     *
-     * val path = url.toFilePath()
-     * ```
-     *
-     * Returns `Err` if the host is neither empty nor `"localhost"` (except on Windows, where
-     * `file:` URLs may have a non-local host),
-     * or if `Path.newOpt()` returns `None`.
-     * (That is, if the percent-decoded path contains a NUL byte or,
-     * for a Windows path, is not UTF-8.)
-     *
-     * This method is only available if the `std` Cargo feature is enabled.
+     * This method is only available if the `serde` Cargo feature is enabled.
      */
-    public open fun toFilePath(): Result<PathBuf, Unit> {
-        when (val matchVal = this.pathSegments()) {
-            null -> {}
-            else -> {
-                val segments = matchVal
-                val host =
-                    run {
-                        val matchVal1 = this.host()
-                        when {
-                            matchVal1 == null -> null
-                            matchVal1 != null && matchVal1 is Host.Domain && matchVal1.value == "localhost" -> null
-                            matchVal1 != null && false && this.scheme() == "file" -> {
-                                this.serialization[this.hostStart.toInt() until this.hostEnd.toInt()]
-                            }
-                            else -> { return Result.Err<PathBuf, Unit>(Unit) }
-                        }
-                    }
-                val strLen = this.asStr().length
-                val estimatedCapacity =
-                    if (false) {
-                        val schemeLen = this.scheme().length
-                        val fileSchemeLen = "file".length
-                        // remove only // because it still has file:
-                        if (schemeLen < fileSchemeLen) {
-                            val schemeDiff = fileSchemeLen - schemeLen
-                            (strLen + schemeDiff).saturatingSub(2)
-                        } else {
-                            val schemeDiff1 = schemeLen - fileSchemeLen
-                            strLen.saturatingSub(schemeDiff1 + 2)
-                        }
-                    } else if (false) {
-                        // remove scheme: - has possible \\ for hostname
-                        strLen.saturatingSub(this.scheme().length + 1)
-                    } else {
-                        // remove scheme://
-                        strLen.saturatingSub(this.scheme().length + 3)
-                    }
-                return fileUrlSegmentsToPathbuf(estimatedCapacity, host.asStr(), segments)
-            }
-        }
-        return Result.Err<PathBuf, Unit>(Unit)
+    public open fun <S> serializeInternal(serializer: S): Result<Ok, Error> where S : io.github.kotlinmania.serdecore.ser.Serializer {
+        // Destructuring first lets us ensure that adding or removing fields forces this method
+        // to be updated
+        val serialization = this.serialization
+        val schemeEnd = this.schemeEnd
+        val usernameEnd = this.usernameEnd
+        val hostStart = this.hostStart
+        val hostEnd = this.hostEnd
+        val host = this.host
+        val port = this.port
+        val pathStart = this.pathStart
+        val queryStart = this.queryStart
+        val fragmentStart = this.fragmentStart
+        return listOf(serialization, schemeEnd, usernameEnd, hostStart, hostEnd, host, port, pathStart, queryStart, fragmentStart).serialize(serializer)
     }
 
     // Private helper methods:
-    public open fun <R> slice(range: R): String where R : RangeArg = range.sliceOf(this.serialization.asStr()).asStr()
+    public open fun <R> slice(range: R): String where R : RangeArg = range.sliceOf(this.serialization.asStr())
 
     public open fun byteAt(i: UInt): UByte = this.serialization.asBytes()[i.toInt()]
 
@@ -2399,6 +2290,13 @@ public open class Url(
      */
     public override fun asRef(): String = this.serialization.asStr()
 
+    /**
+     * Serializes this URL into a `serde` stream.
+     *
+     * This implementation is only available if the `serde` Cargo feature is enabled.
+     */
+    public open fun <S> serialize(serializer: S): Result<Ok, Error> where S : io.github.kotlinmania.serdecore.ser.Serializer = serializer.serializeStr(this.asStr())
+
     public open operator fun compareTo(other: Url): Int = when (this.cmp(other)) { Ordering.Less -> -1; Ordering.Greater -> 1; Ordering.Equal -> 0 }
 
     public companion object {
@@ -2408,8 +2306,8 @@ public open class Url(
          * # Examples
          *
          * ```kotlin
+         * import io.github.kotlinmania.rustlang.core.net.*
          * import io.github.kotlinmania.rustlang.core.result.Result
-         * import io.github.kotlinmania.rustlang.std.net.*
          *
          * val url = when (val tryResult = Url.parse("https://example.net")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
          * return Result.Ok(Unit)
@@ -2422,7 +2320,7 @@ public open class Url(
          *
          * [ParseError]: enum.ParseError.html
          */
-        public fun parse(input: String): Result<Url, ParseError> = Url.options().parse(input.asStr())
+        public fun parse(input: String): Result<Url, ParseError> = Url.options().parse(input)
 
         /**
          * Parse an absolute URL from a string and add params to its query string.
@@ -2432,8 +2330,8 @@ public open class Url(
          * # Examples
          *
          * ```kotlin
+         * import io.github.kotlinmania.rustlang.core.net.*
          * import io.github.kotlinmania.rustlang.core.result.Result
-         * import io.github.kotlinmania.rustlang.std.net.*
          *
          * val url = when (val tryResult = Url.parseWithParams("https://example.net?dont=clobberme", listOf(Pair("lang", "rust"), Pair("browser", "servo")))) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
          * check("https://example.net/?dont=clobberme&lang=rust&browser=servo" == url.asStr())
@@ -2448,7 +2346,7 @@ public open class Url(
          * [ParseError]: enum.ParseError.html
          */
         public fun <I> parseWithParams(input: String, iter: I): Result<Url, ParseError> {
-            val url = Url.options().parse(input.asStr())
+            val url = Url.options().parse(input)
             if (url is Result.Ok) {
                 val url1 = url.okValue()
                 url1.queryPairsMut().extendPairs(iter)
@@ -2464,8 +2362,8 @@ public open class Url(
          * Get default `ParseOptions`, then change base url
          *
          * ```kotlin
+         * import io.github.kotlinmania.rustlang.core.net.*
          * import io.github.kotlinmania.rustlang.core.result.Result
-         * import io.github.kotlinmania.rustlang.std.net.*
          *
          * val options = Url.options()
          * val api = when (val tryResult = Url.parse("https://api.example.com")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
@@ -2478,72 +2376,52 @@ public open class Url(
         public fun options(): ParseOptions = ParseOptions(baseUrl = null, encodingOverride = null, violationFn = null)
 
         /**
-         * Convert a file name as `std.path.Path` into an URL in the `file` scheme.
+         * Serialize with Serde using the internal representation of the `Url` struct.
          *
-         * This returns `Err` if the given path is not absolute or,
-         * on Windows, if the prefix is not a disk prefix (e.g. `C:`) or a UNC prefix (`\\`).
+         * The corresponding `deserializeInternal` method sacrifices some invariant-checking
+         * for speed, compared to the `Deserialize` trait impl.
          *
-         * # Examples
-         *
-         * On Unix-like platforms:
-         *
-         * ```kotlin
-         * import io.github.kotlinmania.rustlang.core.result.Result
-         * import io.github.kotlinmania.rustlang.std.net.*
-         *
-         * val url = when (val tryResult = Url.fromFilePath("/tmp/foo.txt")) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err(tryResult.errValue()) }
-         * check(url.asStr() == "file:///tmp/foo.txt")
-         * val url1 = Url.fromFilePath("../foo.txt")
-         * check(url1.isErr())
-         * val url2 = Url.fromFilePath("https://google.com/")
-         * check(url2.isErr())
-         * return Result.Ok(Unit)
-         * ```
-         *
-         * This method is only available if the `std` Cargo feature is enabled.
+         * This method is only available if the `serde` Cargo feature is enabled.
          */
-        public fun fromFilePath(path: Path): Result<Url, Unit> {
-            var serialization = RustAllocString.from("file://")
-            val hostStart = serialization.len().toUInt()
-            val (hostEnd, host) = when (val tryResult = pathToFileUrlSegments(path, serialization)) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Url, Unit>(tryResult.errValue()) }
-            return Result.Ok<Url, Unit>(Url(serialization = serialization, schemeEnd = "file".length.toUInt(), usernameEnd = hostStart, hostStart = hostStart, hostEnd = hostEnd, host = host, port = null, pathStart = hostEnd, queryStart = null, fragmentStart = null))
-        }
-
-        /**
-         * Convert a directory name as `std.path.Path` into an URL in the `file` scheme.
-         *
-         * This returns `Err` if the given path is not absolute or,
-         * on Windows, if the prefix is not a disk prefix (e.g. `C:`) or a UNC prefix (`\\`).
-         *
-         * Compared to `fromFilePath`, this ensure that URL’s the path has a trailing slash
-         * so that the entire path is considered when using this URL as a base URL.
-         *
-         * For example:
-         *
-         * * `"index.html"` parsed with `Url.fromDirectoryPath(Path.new("/var/www"))`
-         *   as the base URL is `file: @doc= "var/www/index.html"`
-         * * `"index.html"` parsed with `Url.fromFilePath(Path.new("/var/www"))`
-         *   as the base URL is `file: @doc= "var/index.html"`, which might not be what was intended.
-         *
-         * Note that `std.path` does not consider trailing slashes significant
-         * and usually does not include them (e.g. in `Path.parent()`).
-         *
-         * This method is only available if the `std` Cargo feature is enabled.
-         */
-        public fun fromDirectoryPath(path: Path): Result<Url, Unit> {
-            val url = when (val tryResult = Url.fromFilePath(path)) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Url, Unit>(tryResult.errValue()) }
-            if (!url.serialization.asStr().endsWith('/')) {
-                url.serialization.push('/')
+        public fun <D> deserializeInternal(deserializer: D): Result<Url, Error> where D : Deserializer {
+            val tupleVal = when (val tryResult = Deserialize.deserialize(deserializer)) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Url, Error>(tryResult.errValue()) }
+            val serialization = tupleVal[0]
+            val schemeEnd = tupleVal[1]
+            val usernameEnd = tupleVal[2]
+            val hostStart = tupleVal[3]
+            val hostEnd = tupleVal[4]
+            val host = tupleVal[5]
+            val port = tupleVal[6]
+            val pathStart = tupleVal[7]
+            val queryStart = tupleVal[8]
+            val fragmentStart = tupleVal[9]
+            val url = Url(serialization = serialization, schemeEnd = schemeEnd, usernameEnd = usernameEnd, hostStart = hostStart, hostEnd = hostEnd, host = host, port = port, pathStart = pathStart, queryStart = queryStart, fragmentStart = fragmentStart)
+            if (false) {
+                when (val tryResult = url.checkInvariants().mapErr(Error::custom)) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Url, Error>(tryResult.errValue()) }
             }
-            return Result.Ok<Url, Unit>(url)
+            return Result.Ok<Url, Error>(url)
         }
 
         /**
          * Parse a string as an URL, without a base URL or encoding override.
          */
-        public fun fromStr(input: String): Result<Url, ParseError> = Url.parse(input.asStr())
+        public fun fromStr(input: String): Result<Url, ParseError> = Url.parse(input)
 
-        public fun tryFrom(s: String): Result<Url, ParseError> = Url.parse(s.asStr())
+        public fun tryFrom(s: String): Result<Url, ParseError> = Url.parse(s)
+
+        /**
+         * Deserializes this URL from a `serde` stream.
+         *
+         * This implementation is only available if the `serde` Cargo feature is enabled.
+         */
+        public fun <D> deserialize(deserializer: D): Result<Url, Error> where D : Deserializer {
+            open class UrlVisitor : Visitor {
+                public open fun expecting(formatter: StringBuilder): Result<Unit, io.github.kotlinmania.rustlang.core.fmt.Error> = run { formatter.append("a string representing an URL"); Result.Ok<Unit, io.github.kotlinmania.rustlang.core.fmt.Error>(Unit) }
+
+                public open fun <E> visitStr(s: String): Result<Url, E> where E : Error = Url.parse(s).mapErr({ err -> Error.custom(RustAllocString.from("$err: $s")) })
+            }
+            return deserializer.deserializeStr(UrlVisitor())
+        }
     }
 }
 
@@ -2585,10 +2463,9 @@ public open class ParseOptions(
      *
      * ## Example
      * ```kotlin
-     * import io.github.kotlinmania.rustlang.alloc.vec.Vec
      * import io.github.kotlinmania.rustlang.core.cell.RefCell
+     * import io.github.kotlinmania.rustlang.core.net.*
      * import io.github.kotlinmania.rustlang.core.result.Result
-     * import io.github.kotlinmania.rustlang.std.net.*
      * import parser.SyntaxViolation
      *
      * val violations = RefCell.new(Vec.new())
@@ -2606,7 +2483,7 @@ public open class ParseOptions(
     /**
      * Parse an URL string with the configuration so far.
      */
-    public open fun parse(input: String): Result<Url, ParseError> = Parser(serialization = RustAllocString.withCapacity(input.length).asStr(), baseUrl = this.baseUrl, queryEncodingOverride = this.encodingOverride, violationFn = this.violationFn, context = Context.UrlParser).parseUrl(input.asStr())
+    public open fun parse(input: String): Result<Url, ParseError> = Parser(serialization = RustAllocString.withCapacity(input.length).asStr(), baseUrl = this.baseUrl, queryEncodingOverride = this.encodingOverride, violationFn = this.violationFn, context = Context.UrlParser).parseUrl(input)
 
     public companion object
 }

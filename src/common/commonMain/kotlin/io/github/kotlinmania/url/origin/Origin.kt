@@ -18,7 +18,7 @@ public fun urlOrigin(url: Url): Origin {
     val scheme = url.scheme()
     return when (scheme) {
         "blob" -> {
-            val result = Url.parse(url.path().asStr())
+            val result = Url.parse(url.path())
             when (result) { is Result.Ok -> {
                 val url1 = result.okValue()
                 urlOrigin(url1)

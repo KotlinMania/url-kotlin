@@ -24,6 +24,8 @@ import io.github.kotlinmania.rustlang.core.num.rustFromStrRadixUInt
 import io.github.kotlinmania.rustlang.core.result.Result
 import io.github.kotlinmania.rustlang.core.slice.len
 import io.github.kotlinmania.rustlang.core.str.len
+import io.github.kotlinmania.serderive.Deserialize
+import io.github.kotlinmania.serderive.Serialize
 import io.github.kotlinmania.url.parser.ParseError
 import io.github.kotlinmania.url.parser.ParseResult
 
@@ -106,19 +108,19 @@ public fun Host<String>.toOwned(): Host<RustAllocString> =
  *
  * <https://url.spec.whatwg.org/#host-parsing>
  */
-public fun Host.Companion.parse(input: String): Result<Host<RustAllocString>, ParseError> = Host.parseCow(input.asStr()).map({ i -> i.intoOwned() })
+public fun Host.Companion.parse(input: String): Result<Host<RustAllocString>, ParseError> = Host.parseCow(input).map({ i -> i.intoOwned() })
 
 /**
  * <https://url.spec.whatwg.org/#concept-opaque-host-parser>
  */
-public fun Host.Companion.parseOpaque(input: String): Result<Host<RustAllocString>, ParseError> = Host.parseOpaqueCow(input.asStr()).map({ i -> i.intoOwned() })
+public fun Host.Companion.parseOpaque(input: String): Result<Host<RustAllocString>, ParseError> = Host.parseOpaqueCow(input).map({ i -> i.intoOwned() })
 
 public fun Host.Companion.parseCow(input: String): Result<Host<String>, ParseError> {
-    if (input.asStr().startsWith('[')) {
-        if (!input.asStr().endsWith(']')) {
+    if (input.startsWith('[')) {
+        if (!input.endsWith(']')) {
             return Result.Err<Host<String>, ParseError>(ParseError.InvalidIpv6Address)
         }
-        return parseIpv6addr(input.substring(1 until input.length - 1).asStr()).map({ Host.Ipv6(it) })
+        return parseIpv6addr(input.substring(1 until input.length - 1)).map({ Host.Ipv6(it) })
     }
     val domain: List<UByte> = percentDecode(input.encodeToByteArray().map { it.toUByte() }).into()
     val domain1: List<UByte> =
@@ -152,11 +154,11 @@ public fun Host.Companion.parseCow(input: String): Result<Host<String>, ParseErr
 }
 
 public fun Host.Companion.parseOpaqueCow(input: String): Result<Host<String>, ParseError> {
-    if (input.asStr().startsWith('[')) {
-        if (!input.asStr().endsWith(']')) {
+    if (input.startsWith('[')) {
+        if (!input.endsWith(']')) {
             return Result.Err<Host<String>, ParseError>(ParseError.InvalidIpv6Address)
         }
-        return parseIpv6addr(input.substring(1 until input.length - 1).asStr()).map({ Host.Ipv6(it) })
+        return parseIpv6addr(input.substring(1 until input.length - 1)).map({ Host.Ipv6(it) })
     }
     val isInvalidHostChar =
         { c ->
@@ -360,10 +362,10 @@ internal fun parseIpv4number(input: String): Result<UInt?, Unit> {
         return Result.Err<UInt?, Unit>(Unit)
     }
     var r = 10
-    if (input1.asStr().startsWith("0x") || input1.asStr().startsWith("0X")) {
+    if (input1.startsWith("0x") || input1.startsWith("0X")) {
         input1 = input1.substring(2)
         r = 16
-    } else if (input1.length >= 2 && input1.asStr().startsWith('0')) {
+    } else if (input1.length >= 2 && input1.startsWith('0')) {
         input1 = input1.substring(1)
         r = 8
     }
@@ -405,7 +407,7 @@ internal fun parseIpv4addr(input: String): ParseResult<Ipv4Addr> {
     val numbers: Vec<UInt, Global> = Vec.new()
     for (part in parts) {
         run {
-            val matchVal = parseIpv4number(part.asStr())
+            val matchVal = parseIpv4number(part)
             when {
                 matchVal is Result.Ok && matchVal.okValue() != null -> {
                     val okValueVal = matchVal.okValue()!!

@@ -24,11 +24,48 @@ import io.github.kotlinmania.url.slicing.Position
 // you probably want to use `Url` method instead.
 
 /**
+ * Internal components / offsets of a URL.
+ *
+ * https://user@pass:example.com:1234/foo/bar?baz#quux
+ *      |      |    |          | ^^^^|       |   |
+ *      |      |    |          | |   |       |   `----- fragmentStart
+ *      |      |    |          | |   |       `--------- queryStart
+ *      |      |    |          | |   `----------------- pathStart
+ *      |      |    |          | `--------------------- port
+ *      |      |    |          `----------------------- hostEnd
+ *      |      |    `---------------------------------- hostStart
+ *      |      `--------------------------------------- usernameEnd
+ *      `---------------------------------------------- schemeEnd
+ */
+public open class InternalComponents(
+    public var schemeEnd: UInt,
+    public var usernameEnd: UInt,
+    public var hostStart: UInt,
+    public var hostEnd: UInt,
+    public var port: UShort?,
+    public var pathStart: UInt,
+    public var queryStart: UInt?,
+    public var fragmentStart: UInt?,
+) {
+    public open fun clone(): InternalComponents = InternalComponents(schemeEnd, usernameEnd, hostStart, hostEnd, port, pathStart, queryStart, fragmentStart)
+
+    public companion object
+}
+
+/**
+ * Internal component / parsed offsets of the URL.
+ *
+ * This can be useful for implementing efficient serialization
+ * for the URL.
+ */
+public fun internalComponents(url: Url): InternalComponents = InternalComponents(schemeEnd = url.schemeEnd, usernameEnd = url.usernameEnd, hostStart = url.hostStart, hostEnd = url.hostEnd, port = url.port, pathStart = url.pathStart, queryStart = url.queryStart, fragmentStart = url.fragmentStart)
+
+/**
  * <https://url.spec.whatwg.org/#dom-url-domaintoascii>
  */
 public fun domainToAscii(domain: String): RustAllocString =
     run {
-        val matchVal = Host.parse(domain.asStr())
+        val matchVal = Host.parse(domain)
         when {
             matchVal is Result.Ok && matchVal.okValue() is Host.Domain -> {
                 val okValueVal = matchVal.okValue()
@@ -45,7 +82,7 @@ public fun domainToAscii(domain: String): RustAllocString =
  */
 public fun domainToUnicode(domain: String): RustAllocString =
     run {
-        val matchVal = Host.parse(domain.asStr())
+        val matchVal = Host.parse(domain)
         when {
             matchVal is Result.Ok && matchVal.okValue() is Host.Domain -> {
                 val okValueVal = matchVal.okValue()
@@ -61,14 +98,14 @@ public fun domainToUnicode(domain: String): RustAllocString =
 /**
  * Getter for <https://url.spec.whatwg.org/#dom-url-href>
  */
-public fun href(url: Url): String = url.asStr().asStr()
+public fun href(url: Url): String = url.asStr()
 
 /**
  * Setter for <https://url.spec.whatwg.org/#dom-url-href>
  */
 public fun setHref(url: Url, value: String): Result<Unit, ParseError> {
     var url1 = url
-    url1 = when (val tryResult = Url.parse(value.asStr())) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Unit, ParseError>(tryResult.errValue()) }
+    url1 = when (val tryResult = Url.parse(value)) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Unit, ParseError>(tryResult.errValue()) }
     return Result.Ok<Unit, ParseError>(Unit)
 }
 
@@ -80,7 +117,7 @@ public fun origin(url: Url): RustAllocString = url.origin().asciiSerialization()
 /**
  * Getter for <https://url.spec.whatwg.org/#dom-url-protocol>
  */
-public fun protocol(url: Url): String = url.asStr().substring(0 until url.scheme().length + (":").length).asStr()
+public fun protocol(url: Url): String = url.asStr().substring(0 until url.scheme().length + (":").length)
 
 /**
  * Setter for <https://url.spec.whatwg.org/#dom-url-protocol>
@@ -96,33 +133,33 @@ public fun setProtocol(url: Url, newProtocol: String): Result<Unit, Unit> {
             newProtocol1 = newProtocol1.substring(0 until position)
         }
     }
-    return url.setScheme(newProtocol1.asStr())
+    return url.setScheme(newProtocol1)
 }
 
 /**
  * Getter for <https://url.spec.whatwg.org/#dom-url-username>
  */
-public fun username(url: Url): String = url.username().asStr()
+public fun username(url: Url): String = url.username()
 
 /**
  * Setter for <https://url.spec.whatwg.org/#dom-url-username>
  */
-public fun setUsername(url: Url, newUsername: String): Result<Unit, Unit> = url.setUsername(newUsername.asStr())
+public fun setUsername(url: Url, newUsername: String): Result<Unit, Unit> = url.setUsername(newUsername)
 
 /**
  * Getter for <https://url.spec.whatwg.org/#dom-url-password>
  */
-public fun password(url: Url): String = (url.password() ?: "").asStr()
+public fun password(url: Url): String = (url.password() ?: "")
 
 /**
  * Setter for <https://url.spec.whatwg.org/#dom-url-password>
  */
 public fun setPassword(url: Url, newPassword: String): Result<Unit, Unit> =
-    url.setPassword((if (newPassword.isEmpty()) {
+    url.setPassword(if (newPassword.isEmpty()) {
         null
     } else {
         newPassword
-    }).asStr())
+    })
 
 /**
  * Getter for <https://url.spec.whatwg.org/#dom-url-host>
@@ -139,7 +176,7 @@ public fun setHost(url: Url, newHost: String): Result<Unit, Unit> {
     }
     // Host parsing rules are strict,
     // We don't want to trim the input
-    val input = Input.newNoTrim(newHost.asStr())
+    val input = Input.newNoTrim(newHost)
     val host: Any?
     val optPort: Any?
     run {
@@ -190,7 +227,7 @@ public fun setHost(url: Url, newHost: String): Result<Unit, Unit> {
 /**
  * Getter for <https://url.spec.whatwg.org/#dom-url-hostname>
  */
-public fun hostname(url: Url): String = (url.hostStr() ?: "").asStr()
+public fun hostname(url: Url): String = (url.hostStr() ?: "")
 
 /**
  * Setter for <https://url.spec.whatwg.org/#dom-url-hostname>
@@ -200,7 +237,7 @@ public fun setHostname(url: Url, newHostname: String): Result<Unit, Unit> {
         return Result.Err<Unit, Unit>(Unit)
     }
     // Host parsing rules are strict we don't want to trim the input
-    val input = Input.newNoTrim(newHostname.asStr())
+    val input = Input.newNoTrim(newHostname)
     val schemeType = SchemeType.from(url.scheme())
     if (schemeType == SchemeType.File && newHostname.isEmpty()) {
         url.setHostInternal(Host.Domain(""), null)
@@ -248,7 +285,7 @@ public fun setPort(url: Url, newPort: String): Result<Unit, Unit> {
         if (!url.hasHost() || url.host() == Host.Domain("") || scheme == "file") {
             return Result.Err<Unit, Unit>(Unit)
         }
-        result = Parser.parsePort(Input.newNoTrim(newPort.asStr()), { defaultPort(scheme) }, Context.Setter)
+        result = Parser.parsePort(Input.newNoTrim(newPort), { defaultPort(scheme) }, Context.Setter)
     }
     return if (result is Result.Ok) {
         val okValueVal = result.okValue()
@@ -263,7 +300,7 @@ public fun setPort(url: Url, newPort: String): Result<Unit, Unit> {
 /**
  * Getter for <https://url.spec.whatwg.org/#dom-url-pathname>
  */
-public fun pathname(url: Url): String = url.path().asStr()
+public fun pathname(url: Url): String = url.path()
 
 /**
  * Setter for <https://url.spec.whatwg.org/#dom-url-pathname>
@@ -272,11 +309,11 @@ public fun setPathname(url: Url, newPathname: String) {
     if (url.cannotBeABase()) {
         return
     }
-    if (newPathname.asStr().startsWith('/') || (SchemeType.from(url.scheme()).isSpecial() && newPathname.asStr().startsWith('\\'))) {
+    if (newPathname.startsWith('/') || (SchemeType.from(url.scheme()).isSpecial() && newPathname.startsWith('\\'))) {
         url.setPath(newPathname)
     } else if (SchemeType.from(url.scheme()).isSpecial() || !newPathname.isEmpty() || !url.hasHost()) {
         val pathToSet = RustAllocString.from("/")
-        pathToSet.pushStr(newPathname.asStr())
+        pathToSet.pushStr(newPathname)
         url.setPath(pathToSet)
     } else {
         url.setPath(newPathname)
@@ -286,7 +323,7 @@ public fun setPathname(url: Url, newPathname: String) {
 /**
  * Getter for <https://url.spec.whatwg.org/#dom-url-search>
  */
-public fun search(url: Url): String = trim(url[Position.AfterPath until Position.AfterQuery]).asStr()
+public fun search(url: Url): String = trim(url[Position.AfterPath until Position.AfterQuery])
 
 /**
  * Setter for <https://url.spec.whatwg.org/#dom-url-search>
@@ -294,7 +331,7 @@ public fun search(url: Url): String = trim(url[Position.AfterPath until Position
 public fun setSearch(url: Url, newSearch: String) {
     url.setQuery(when {
         newSearch == "" -> null
-        newSearch.asStr().startsWith('?') -> newSearch.substring(1)
+        newSearch.startsWith('?') -> newSearch.substring(1)
         else -> newSearch
     })
 }
@@ -302,7 +339,7 @@ public fun setSearch(url: Url, newSearch: String) {
 /**
  * Getter for <https://url.spec.whatwg.org/#dom-url-hash>
  */
-public fun hash(url: Url): String = trim(url[Position.AfterQuery until url.size]).asStr()
+public fun hash(url: Url): String = trim(url[Position.AfterQuery until url.size])
 
 /**
  * Setter for <https://url.spec.whatwg.org/#dom-url-hash>
@@ -313,14 +350,14 @@ public fun setHash(url: Url, newHash: String) {
         // then set context object’s url’s fragment to null and return.
         newHash == "" -> null
         // Let input be the given value with a single leading U+0023 (#) removed, if any.
-        newHash.asStr().startsWith('#') -> newHash.substring(1)
+        newHash.startsWith('#') -> newHash.substring(1)
         else -> newHash
     })
 }
 
 internal fun trim(s: String): String =
-    (if (s.length == 1) {
+    if (s.length == 1) {
         ""
     } else {
         s
-    }).asStr()
+    }

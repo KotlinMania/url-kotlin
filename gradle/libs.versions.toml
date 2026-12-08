@@ -36,6 +36,7 @@ rust-lang-kotlin = { module = "io.github.kotlinmania:rust-lang-kotlin", version.
 [bundles]
 url-commonMain = [
   "rust-lang-kotlin",
+  "serde",
 ]
 url-commonMainApi = [
   "serde",

@@ -248,7 +248,7 @@ public sealed class SyntaxViolation {
     public fun toULong(): ULong = kmDiscriminant().toULong()
 
     public open fun description(): String =
-        (when (this) {
+        when (this) {
             SyntaxViolation.Backslash -> "backslash"
             SyntaxViolation.C0SpaceIgnored -> "leading or trailing control or space character are ignored in URLs"
             SyntaxViolation.EmbeddedCredentials -> "embedding authentication information (username or password) in an URL is not recommended"
@@ -260,9 +260,9 @@ public sealed class SyntaxViolation {
             SyntaxViolation.PercentDecode -> "expected 2 hex digits after %"
             SyntaxViolation.TabOrNewlineIgnored -> "tabs or newlines are ignored in URLs"
             SyntaxViolation.UnencodedAtSign -> "unencoded @ sign in username or password"
-        }).asStr()
+        }
 
-    public open fun fmt(f: StringBuilder): Result<Unit, io.github.kotlinmania.rustlang.core.fmt.Error> = run { f.append(this.description().asStr()); Result.Ok<Unit, io.github.kotlinmania.rustlang.core.fmt.Error>(Unit) }
+    public open fun fmt(f: StringBuilder): Result<Unit, io.github.kotlinmania.rustlang.core.fmt.Error> = run { f.append(this.description()); Result.Ok<Unit, io.github.kotlinmania.rustlang.core.fmt.Error>(Unit) }
 }
 
 public sealed class SchemeType {
@@ -356,7 +356,7 @@ public open class Input(
     }
 
     public open fun countMatching(f: (Char) -> Boolean): Pair<UInt, Input> {
-        var count = 0
+        var count = 0u
         var remaining = this.clone()
         while (true) {
             val input = remaining.clone()
@@ -368,7 +368,7 @@ public open class Input(
                 }
             }) {
                 remaining = input
-                count += 1
+                count += 1u
             } else {
                 return Pair(count, remaining)
             }
@@ -477,7 +477,7 @@ public open class Parser(
      * https://url.spec.whatwg.org/#concept-basic-url-parser
      */
     public open fun parseUrl(input: String): ParseResult<Url> {
-        val input1 = Input.newTrimC0ControlAndSpace(input.asStr(), this.violationFn)
+        val input1 = Input.newTrimC0ControlAndSpace(input, this.violationFn)
         when (val matchVal = this.parseScheme(input1.clone())) {
             is Result.Ok -> {
                 val remaining = matchVal.okValue()
@@ -683,7 +683,7 @@ public open class Parser(
                             null -> {}
                             else -> {
                                 val hostStr = matchVal
-                                this.serialization.pushStr(hostStr.asStr())
+                                this.serialization.pushStr(hostStr)
                                 hostEnd1 = this.serialization.len()
                                 host1 = baseUrl.host
                             }
@@ -722,7 +722,7 @@ public open class Parser(
                                 baseUrl1.serialization[0 until i.toInt()]
                             }
                         }
-                    this.serialization.pushStr(beforeFragment.asStr())
+                    this.serialization.pushStr(beforeFragment)
                     Result.Ok(baseUrl1.let { structBase0 -> Url(serialization = this.serialization.asStr(), schemeEnd = structBase0.schemeEnd, usernameEnd = structBase0.usernameEnd, hostStart = structBase0.hostStart, hostEnd = structBase0.hostEnd, host = structBase0.host, port = structBase0.port, pathStart = structBase0.pathStart, queryStart = structBase0.queryStart, fragmentStart = null) })
                 }
                 '?' -> {
@@ -805,7 +805,7 @@ public open class Parser(
                             baseUrl.serialization[0 until i.toInt()]
                         }
                     }
-                this.serialization.pushStr(beforeFragment.asStr())
+                this.serialization.pushStr(beforeFragment)
                 Result.Ok(baseUrl.let { structBase2 -> Url(serialization = this.serialization.asStr(), schemeEnd = structBase2.schemeEnd, usernameEnd = structBase2.usernameEnd, hostStart = structBase2.hostStart, hostEnd = structBase2.hostEnd, host = structBase2.host, port = structBase2.port, pathStart = structBase2.pathStart, queryStart = structBase2.queryStart, fragmentStart = null) })
             }
             '?' -> {
@@ -845,7 +845,7 @@ public open class Parser(
                     })
                     val schemeEnd = baseUrl.schemeEnd
                     check(baseUrl.byteAt(schemeEnd) == 58u.toUByte())
-                    this.serialization.pushStr(baseUrl.slice(0u until schemeEnd + 1u).asStr())
+                    this.serialization.pushStr(baseUrl.slice(0u until schemeEnd + 1u))
                     when (val matchVal2 = input.splitPrefix("//", { wArg0, wArg1 -> wArg0.splitPrefix(wArg1) })) {
                         null -> {}
                         else -> {
@@ -856,7 +856,7 @@ public open class Parser(
                     return this.afterDoubleSlash(remaining, schemeType, schemeEnd)
                 }
                 val pathStart = baseUrl.pathStart
-                this.serialization.pushStr(baseUrl.slice(0u until pathStart).asStr())
+                this.serialization.pushStr(baseUrl.slice(0u until pathStart))
                 this.serialization.push('/')
                 val remaining1 = this.parsePath(schemeType, RustMutableReference(allocateNativeCell(true, PrimitiveLayouts.BOOL), PrimitiveLayouts.BOOL), pathStart.toInt(), inputAfterFirstChar)
                 this.withQueryAndFragment(schemeType, baseUrl.schemeEnd, baseUrl.usernameEnd, baseUrl.hostStart, baseUrl.hostEnd, baseUrl.host, baseUrl.port, baseUrl.pathStart, remaining1)
@@ -876,7 +876,7 @@ public open class Parser(
                     })
                     val schemeEnd1 = baseUrl.schemeEnd
                     check(baseUrl.byteAt(schemeEnd1) == 58u.toUByte())
-                    this.serialization.pushStr(baseUrl.slice(0u until schemeEnd1 + 1u).asStr())
+                    this.serialization.pushStr(baseUrl.slice(0u until schemeEnd1 + 1u))
                     when (val matchVal3 = input.splitPrefix("//", { wArg0, wArg1 -> wArg0.splitPrefix(wArg1) })) {
                         null -> {}
                         else -> {
@@ -887,7 +887,7 @@ public open class Parser(
                     return this.afterDoubleSlash(remaining2, schemeType, schemeEnd1)
                 }
                 val pathStart1 = baseUrl.pathStart
-                this.serialization.pushStr(baseUrl.slice(0u until pathStart1).asStr())
+                this.serialization.pushStr(baseUrl.slice(0u until pathStart1))
                 this.serialization.push('/')
                 val remaining3 = this.parsePath(schemeType, RustMutableReference(allocateNativeCell(true, PrimitiveLayouts.BOOL), PrimitiveLayouts.BOOL), pathStart1.toInt(), inputAfterFirstChar)
                 this.withQueryAndFragment(schemeType, baseUrl.schemeEnd, baseUrl.usernameEnd, baseUrl.hostStart, baseUrl.hostEnd, baseUrl.host, baseUrl.port, baseUrl.pathStart, remaining3)
@@ -1067,14 +1067,14 @@ public open class Parser(
                 }
                 else -> {
                     val remaining1 = matchVal
-                    val scheme = { defaultPort(this.serialization[0 until schemeEnd.toInt()].asStr()) }
+                    val scheme = { defaultPort(this.serialization[0 until schemeEnd.toInt()]) }
                     val (port, remaining2) = when (val tryResult = Parser.parsePort(remaining1, scheme, this.context)) { is Result.Ok<*, *> -> tryResult.okValue(); is Result.Err<*, *> -> return Result.Err(tryResult.errValue()); else -> error("Unexpected Result variant: $tryResult") }
                     if (port != null) {
                         val port1 = port
                         this.serialization.push(':')
                         val buffer = UByteArray(5) { 0u.toUByte() }
                         val portStr = fastU16ToStr(buffer, port1)
-                        this.serialization.pushStr(portStr.asStr())
+                        this.serialization.pushStr(portStr)
                     }
                     Pair(port, remaining2)
                 }
@@ -1173,7 +1173,7 @@ public open class Parser(
                 val c1 =
                     when (val matchVal = input1.chars.next()) {
                         null -> {
-                            pushPending(this.serialization, startStr.asStr(), 0, this.context, schemeType)
+                            pushPending(this.serialization, startStr, 0, this.context, schemeType)
                             break
                         }
                         else -> {
@@ -1183,31 +1183,31 @@ public open class Parser(
                     }
                 when {
                     true -> {
-                        pushPending(this.serialization, startStr.asStr(), inputBeforeC.chars.asStr().length, this.context, schemeType)
+                        pushPending(this.serialization, startStr, inputBeforeC.chars.asStr().length, this.context, schemeType)
                         startStr = input1.chars.asStr()
                     }
                     c1 == '/' && this.context != Context.PathSegmentSetter -> {
-                        pushPending(this.serialization, startStr.asStr(), inputBeforeC.chars.asStr().length, this.context, schemeType)
+                        pushPending(this.serialization, startStr, inputBeforeC.chars.asStr().length, this.context, schemeType)
                         this.serialization.push(c1)
                         endsWithSlash = true
                         break
                     }
                     c1 == '\\' && this.context != Context.PathSegmentSetter && schemeType.isSpecial() -> {
-                        pushPending(this.serialization, startStr.asStr(), inputBeforeC.chars.asStr().length, this.context, schemeType)
+                        pushPending(this.serialization, startStr, inputBeforeC.chars.asStr().length, this.context, schemeType)
                         this.logViolation(SyntaxViolation.Backslash)
                         this.serialization.push('/')
                         endsWithSlash = true
                         break
                     }
                     (c1 == '?' || c1 == '#') && this.context == Context.UrlParser -> {
-                        pushPending(this.serialization, startStr.asStr(), inputBeforeC.chars.asStr().length, this.context, schemeType)
+                        pushPending(this.serialization, startStr, inputBeforeC.chars.asStr().length, this.context, schemeType)
                         input1 = inputBeforeC
                         break
                     }
                     else -> {
                         this.checkUrlCodePoint(c1, input1)
-                        if (schemeType.isFile() && this.serialization.len() > pathStart && isNormalizedWindowsDriveLetter(this.serialization[pathStart + 1 until this.serialization.size].asStr())) {
-                            pushPending(this.serialization, startStr.asStr(), inputBeforeC.chars.asStr().length, this.context, schemeType)
+                        if (schemeType.isFile() && this.serialization.len() > pathStart && isNormalizedWindowsDriveLetter(this.serialization[pathStart + 1 until this.serialization.size])) {
+                            pushPending(this.serialization, startStr, inputBeforeC.chars.asStr().length, this.context, schemeType)
                             startStr = inputBeforeC.chars.asStr()
                             this.serialization.push('/')
                             segmentStart += 1
@@ -1245,9 +1245,9 @@ public open class Parser(
                 }
                 else -> {
                     // If url’s scheme is "file", url’s path is empty, and buffer is a Windows drive letter, then
-                    if (schemeType.isFile() && segmentStart == pathStart + 1 && isWindowsDriveLetter(segmentBeforeSlash.asStr())) {
+                    if (schemeType.isFile() && segmentStart == pathStart + 1 && isWindowsDriveLetter(segmentBeforeSlash)) {
                         // Replace the second code point in buffer with U+003A (:).
-                        when (val matchVal1 = segmentBeforeSlash.rustChars().next()) {
+                        when (val matchVal1 = segmentBeforeSlash.rustChars().firstOrNull()) {
                             null -> {}
                             else -> {
                                 val c2 = matchVal1
@@ -1280,7 +1280,7 @@ public open class Parser(
             // Note: log violation
             val path = this.serialization.splitOff(pathStart)
             this.serialization.push('/')
-            this.serialization.pushStr(path.trimStart('/').asStr())
+            this.serialization.pushStr(path.trimStart('/'))
         }
         return input1
     }
@@ -1294,7 +1294,7 @@ public open class Parser(
             return
         }
         // If url’s scheme is "file", path’s size is 1, and path[0] is a normalized Windows drive letter, then return.
-        if (schemeType.isFile() && isNormalizedWindowsDriveLetter(this.serialization[pathStart until this.serialization.size].asStr())) {
+        if (schemeType.isFile() && isNormalizedWindowsDriveLetter(this.serialization[pathStart until this.serialization.size])) {
             return
         }
         // Remove path’s last item.
@@ -1310,7 +1310,7 @@ public open class Parser(
             // + 1 since rfind returns the position before the slash.
             val segmentStart = pathStart + slashPosition + 1
             // Don’t pop a Windows drive letter
-            if (!(schemeType.isFile() && isNormalizedWindowsDriveLetter(this.serialization[segmentStart until this.serialization.size].asStr()))) {
+            if (!(schemeType.isFile() && isNormalizedWindowsDriveLetter(this.serialization[segmentStart until this.serialization.size]))) {
                 this.serialization.truncate(segmentStart)
             }
         }
@@ -1354,13 +1354,13 @@ public open class Parser(
         val pathStartAsUsize = pathStart1.toInt()
         if (pathStartAsUsize == schemeEndAsUsize + 1) {
             // Anarchist URL
-            if (this.serialization[pathStartAsUsize until this.serialization.size].asStr().startsWith("//")) {
+            if (this.serialization[pathStartAsUsize until this.serialization.size].startsWith("//")) {
                 // Case 1: The base URL did not have an empty path segment, but the resulting one does
                 // Insert the "/." prefix
                 this.serialization.insertStr(pathStartAsUsize, "/.")
                 pathStart1 += 2u
             }
-            check(!this.serialization[schemeEndAsUsize until this.serialization.size].asStr().startsWith("://"))
+            check(!this.serialization[schemeEndAsUsize until this.serialization.size].startsWith("://"))
         } else if (pathStartAsUsize == schemeEndAsUsize + 3 && this.serialization[schemeEndAsUsize until pathStartAsUsize] == ":/.") {
             // Anarchist URL with leading empty path segment
             // The base URL has a "/." between the host and the path
@@ -1371,7 +1371,7 @@ public open class Parser(
                 this.serialization.replaceRange(schemeEndAsUsize until pathStartAsUsize, ":")
                 pathStart1 -= 2u
             }
-            check(!this.serialization[schemeEndAsUsize until this.serialization.size].asStr().startsWith("://"))
+            check(!this.serialization[schemeEndAsUsize until this.serialization.size].startsWith("://"))
         }
         val (queryStart, fragmentStart) = when (val tryResult = this.parseQueryAndFragment(schemeType, schemeEnd, remaining)) { is Result.Ok<*, *> -> tryResult.okValue(); is Result.Err<*, *> -> return Result.Err(tryResult.errValue()); else -> error("Unexpected Result variant: $tryResult") }
         return Result.Ok(Url(serialization = this.serialization.asStr(), schemeEnd = schemeEnd, usernameEnd = usernameEnd, hostStart = hostStart, hostEnd = hostEnd, host = host, port = port, pathStart = pathStart1, queryStart = queryStart, fragmentStart = fragmentStart))
@@ -1499,7 +1499,7 @@ public open class Parser(
             }
         check(this.serialization.isEmpty())
         this.serialization.reserve(beforeFragment.length + input.chars.asStr().length)
-        this.serialization.pushStr(beforeFragment.asStr())
+        this.serialization.pushStr(beforeFragment)
         this.serialization.push('#')
         val next = input.next()
         check(next == '#')
@@ -1531,7 +1531,7 @@ public open class Parser(
                     val c = matchVal
                     when (c) {
                         else -> {
-                            return start.substring(0 until start.length - this.input.chars.asStr().length - 1).asStr()
+                            return start.substring(0 until start.length - this.input.chars.asStr().length - 1)
                         }
                         '\u0000' -> {
                             when (val matchVal1 = this.violationFn) {
@@ -1554,11 +1554,11 @@ public open class Parser(
                         }
                     }
                 }
-                return (if (start.isEmpty()) {
+                return if (start.isEmpty()) {
                     null
                 } else {
                     start
-                }).asStr()
+                }
             }
         }
         val partIter = FragmentPartIter(input = input, violationFn = this.violationFn)
@@ -1740,7 +1740,7 @@ public open class Parser(
                 else -> {
                     val segmentBeforeStart = matchVal
                     // Do not remove the root slash
-                    segmentBeforeStart >= pathStart && !pathStartsWithWindowsDriveLetter(serialization.substring(segmentBeforeStart).asStr())
+                    segmentBeforeStart >= pathStart && !pathStartsWithWindowsDriveLetter(serialization.substring(segmentBeforeStart))
                 }
             }
         }
@@ -1837,13 +1837,13 @@ public fun toU32(i: Int): ParseResult<UInt> =
         Result.Err<UInt, ParseError>(ParseError.Overflow)
     }
 
-internal fun isNormalizedWindowsDriveLetter(segment: String): Boolean = isWindowsDriveLetter(segment.asStr()) && segment.encodeToByteArray().map { it.toUByte() }[1] == 58u.toUByte()
+internal fun isNormalizedWindowsDriveLetter(segment: String): Boolean = isWindowsDriveLetter(segment) && segment.encodeToByteArray().map { it.toUByte() }[1] == 58u.toUByte()
 
 /**
  * Whether the scheme is file:, the path has a single segment, and that segment
  * is a Windows drive letter
  */
-public fun isWindowsDriveLetter(segment: String): Boolean = segment.length == 2 && startsWithWindowsDriveLetter(segment.asStr())
+public fun isWindowsDriveLetter(segment: String): Boolean = segment.length == 2 && startsWithWindowsDriveLetter(segment)
 
 /**
  * Whether path starts with a root slash
@@ -1859,7 +1859,7 @@ internal fun pathStartsWithWindowsDriveLetter(s: String): Boolean =
             when (c) {
                 47u.toUByte(), 92u.toUByte(), 63u.toUByte(), 35u.toUByte() -> true
                 else -> false
-            } && startsWithWindowsDriveLetter(s.substring(1).asStr())
+            } && startsWithWindowsDriveLetter(s.substring(1))
         }
     }
 

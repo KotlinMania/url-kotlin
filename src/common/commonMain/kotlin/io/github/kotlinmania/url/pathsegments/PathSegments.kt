@@ -101,7 +101,7 @@ public open class PathSegmentsMut(
         if (this.afterFirstSlash >= this.url.serialization.len()) {
             return this
         }
-        if (this.url.serialization[this.afterFirstSlash until this.url.serialization.size].asStr().endsWith('/')) {
+        if (this.url.serialization[this.afterFirstSlash until this.url.serialization.size].endsWith('/')) {
             this.url.serialization.pop()
         }
         return this
