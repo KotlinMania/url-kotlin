@@ -16,15 +16,15 @@ For every Rust crate this repo owns (under `tmp/`), this file lists every **cros
 
 | package | module | inbound use sites | distinct caller crates | distinct caller repos | codex sites |
 |---|---|---:|---:|---:|---:|
-| `url` | `url` | 61 | 23 | 11 | 24 |
+| `url` | `url` | 69 | 25 | 13 | 24 |
 
 ## `url`
 
-### Inbound symbols (6 distinct, 61 total `use` sites)
+### Inbound symbols (6 distinct, 69 total `use` sites)
 
 Sorted by codex demand, then total demand. The first symbols are the priority queue for porting `url`.
 
-#### `url::Url` — 52 site(s) (20 codex, 32 other, 22 caller crates)
+#### `url::Url` — 60 site(s) (20 codex, 40 other, 24 caller crates)
 
 - ✅ `codex-kotlin/codex-api` `src/endpoint/realtime_websocket/methods.rs:46` — `use url::Url`
 - ✅ `codex-kotlin/codex-api` `src/endpoint/responses_websocket.rs:47` — `use url::Url`
@@ -38,7 +38,7 @@ Sorted by codex demand, then total demand. The first symbols are the priority qu
 - ✅ `codex-kotlin/codex-core-plugins` `src/remote_legacy.rs:7` — `use url::Url`
 - ✅ `codex-kotlin/codex-device-key` `src/lib.rs:15` — `use url::Url`
 - ✅ `codex-kotlin/codex-linux-sandbox` `src/proxy_routing.rs:24` — `use url::Url`
-- _… and 40 more site(s)._
+- _… and 48 more site(s)._
 
 #### `url::Host` — 4 site(s) (4 codex, 0 other, 4 caller crates)
 
